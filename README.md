@@ -6,7 +6,7 @@
 
 **让 Gemini 网页版与 Google AI Studio 直接访问 Windows 本地工程。**
 
-Gemini Web Bridge 是基于 [LocalBridge](https://github.com/zephyr7030/LocalBridge) 开发的独立 Windows x64 便携式 MCP 桥接工具。它将网页端 AI 的代码分析、文件修改、Git 查询和工程任务执行连接到本地工作目录，无需反复上传源码或复制命令，也无需安装原版 LocalBridge 或配置 OpenAI 隧道。
+Gemini Web Bridge 是基于 [LocalBridge](https://github.com/zephyr7030/LocalBridge) 开发的独立 Windows x64 便携式 MCP 桥接工具。它将网页端 AI 的代码分析、文件修改、Git 查询和工程任务执行连接到本地工作目录，无需反复上传源码或复制命令。
 
 适合希望使用 Gemini Web、Task 模式和 AI Studio 参与本地软件开发、科学计算及工程项目的用户。桥接工具不提供模型本身，也不改变 Google 账号的模型访问资格、使用额度或计费规则。
 
@@ -126,6 +126,6 @@ $p.ExitCode
 
 ## 项目来源与许可证
 
-本项目是独立的 Gemini 桥接衍生项目，与 Google、OpenAI 或原 LocalBridge 官方发布无隶属关系。感谢 [zephyr7030/LocalBridge](https://github.com/zephyr7030/LocalBridge) 的原始工作。
+本项目是独立的 Gemini 桥接衍生项目。感谢 [zephyr7030/LocalBridge](https://github.com/zephyr7030/LocalBridge) 的原始工作。
 
 自有源码按 [MIT License](LICENSE) 分发；第三方组件保留各自许可证，详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
