@@ -1,10 +1,18 @@
 # Changelog
 
-All notable user-visible changes to LocalBridge are recorded here.
+记录 Gemini Web Bridge 的用户可见变更；保留上游 LocalBridge 历史记录以追溯项目来源。
 
-## [Unreleased]
+## [Unreleased] - 2026-12-04
 
-No user-visible changes yet.
+- 独立 Windows 单文件便携版，Gemini Web OAuth MCP 桥接及内置 Tailscale Funnel；保留系统 Tailscale 选项。
+- 新增 AI Studio 浏览器扩展回环接入，以及独立端口、独立认证的 Web / AI Studio 双端在线。
+- 增加工作区上下文打包、工程速览、项目切换及诊断界面。
+- 扩展文件批量读取、符号大纲、编辑与撤销、只读 Git 查询。
+- 新增异步预设任务、状态与输出游标、取消、同一身份断线恢复及重复执行防护；不支持跨应用重启恢复。
+- 移除早期 Antigravity 配对连接器，聚焦 Gemini Web 与 AI Studio。
+- 新增统一一键 EXE 构建，合并 Rust Release 编译，验证打包资源并保留旧产物直到成功替换。
+
+## 上游 LocalBridge 历史
 
 ## [0.1.5] - 2026-09-03
 

@@ -3,13 +3,18 @@ use std::fmt;
 use std::io::Read;
 use std::mem::{size_of, zeroed};
 use std::os::windows::ffi::OsStrExt;
-use std::os::windows::io::FromRawHandle;
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
+use std::process::{Child, Command};
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
+use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
+};
 use windows_sys::Win32::Foundation::{
     CloseHandle, FILETIME, HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, SetHandleInformation,
     WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT,
@@ -27,7 +32,8 @@ use windows_sys::Win32::System::Threading::{
     DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess,
     GetProcessTimes, InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
     PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROCESS_INFORMATION, ResumeThread, STARTF_USESTDHANDLES,
-    STARTUPINFOEXW, STARTUPINFOW, TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
+    OpenThread, STARTUPINFOEXW, STARTUPINFOW, THREAD_SUSPEND_RESUME, TerminateProcess,
+    UpdateProcThreadAttribute, WaitForSingleObject,
 };
 
 const FORCED_EXIT_CODE: u32 = 0x4C42_0004;
@@ -731,6 +737,65 @@ impl Drop for WindowsProcessSupervisor {
                 CloseHandle(self.process);
                 self.process = null_mut();
             }
+        }
+    }
+}
+
+/// Keep std's executable lookup and batch-argument handling, while assigning the
+/// process to a job before its primary thread can create descendants.
+pub(crate) fn spawn_in_kill_on_close_job(
+    command: &mut Command,
+) -> Result<(Child, OwnedHandle), SupervisorError> {
+    let job = unsafe { OwnedHandle::from_raw_handle(create_kill_on_close_job()?) };
+    let mut child = command
+        .creation_flags(CREATE_SUSPENDED | CREATE_NO_WINDOW)
+        .spawn()
+        .map_err(|source| SupervisorError::WindowsApi {
+            operation: "Command::spawn",
+            code: source.raw_os_error().unwrap_or_default() as u32,
+        })?;
+    let attached =
+        if unsafe { AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()) } == 0 {
+            Err(last_error("AssignProcessToJobObject"))
+        } else {
+            resume_spawned_child(child.id())
+        };
+    if let Err(error) = attached {
+        let _ = child.kill();
+        drop(job);
+        let _ = child.wait();
+        return Err(error);
+    }
+    Ok((child, job))
+}
+
+fn resume_spawned_child(pid: u32) -> Result<(), SupervisorError> {
+    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
+    if snapshot == INVALID_HANDLE_VALUE {
+        return Err(last_error("CreateToolhelp32Snapshot"));
+    }
+    let snapshot = unsafe { OwnedHandle::from_raw_handle(snapshot) };
+    let mut entry: THREADENTRY32 = unsafe { zeroed() };
+    entry.dwSize = size_of::<THREADENTRY32>() as u32;
+    if unsafe { Thread32First(snapshot.as_raw_handle(), &mut entry) } == 0 {
+        return Err(last_error("Thread32First"));
+    }
+    loop {
+        if entry.th32OwnerProcessID == pid {
+            let thread = unsafe { OpenThread(THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID) };
+            if thread.is_null() {
+                return Err(last_error("OpenThread"));
+            }
+            let thread = unsafe { OwnedHandle::from_raw_handle(thread) };
+            return if unsafe { ResumeThread(thread.as_raw_handle()) } == 1 {
+                Ok(())
+            } else {
+                Err(SupervisorError::ResumeFailed)
+            };
+        }
+        entry.dwSize = size_of::<THREADENTRY32>() as u32;
+        if unsafe { Thread32Next(snapshot.as_raw_handle(), &mut entry) } == 0 {
+            return Err(last_error("Thread32Next"));
         }
     }
 }

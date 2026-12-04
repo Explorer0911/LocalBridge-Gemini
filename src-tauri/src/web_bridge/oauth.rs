@@ -1232,7 +1232,7 @@ impl BuiltinOAuth {
                 return oauth_error(
                     409,
                     "authorization_pending",
-                    "Waiting for desktop confirmation in Gemini Web Bridge",
+                    "Waiting for desktop confirmation in GeminiWebBridge",
                 );
             }
             Some(PendingStatus::Approved(_)) | Some(PendingStatus::Denied) => {}
@@ -1495,7 +1495,7 @@ fn render_authorize_html(
         ""
     };
     let html = format!(
-        r#"<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>授权 Gemini Web Bridge</title>
+        r#"<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>授权 GeminiWebBridge</title>
 <style>body{{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:#f5f5f7;color:#1d1d1f;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:16px}}
 .box{{max-width:480px;width:100%;background:#fff;border:1px solid rgba(29,29,31,.12);border-radius:16px;padding:24px;box-sizing:border-box;box-shadow:0 16px 40px rgba(0,0,0,.08)}}
 h1{{font-size:18px;margin:0 0 10px}}p{{font-size:13px;color:#6e6e73;line-height:1.5;margin:0 0 12px}}code{{color:#0071e3;word-break:break-all;font-family:ui-monospace,Consolas,monospace}}
@@ -1506,7 +1506,7 @@ h1{{font-size:18px;margin:0 0 10px}}p{{font-size:13px;color:#6e6e73;line-height:
 .code{{display:inline-block;font-family:ui-monospace,Consolas,monospace;font-size:26px;font-weight:750;letter-spacing:.16em;color:#0071e3;background:#fff;border:1px solid rgba(0,113,227,.3);border-radius:10px;padding:8px 18px;margin:8px 0}}
 .status{{font-size:12px;color:#3a3a3c;margin-top:6px}}</style></head>
 <body><div class="box">
-<h1>授权访问 Gemini Web Bridge</h1>
+<h1>授权访问 GeminiWebBridge</h1>
 <p><strong>{name}</strong> 正在请求访问你本地批准的工作区文件，请核对以下信息并在电脑端弹窗确认：</p>
 <div class="meta">
 <div><strong>客户端：</strong> <code>{name}</code></div>
@@ -1518,7 +1518,7 @@ h1{{font-size:18px;margin:0 0 10px}}p{{font-size:13px;color:#6e6e73;line-height:
 </div>
 {loopback_warn}
 <div class="wait">
-<div class="wait-title">请在电脑端 Gemini Web Bridge 窗口确认</div>
+<div class="wait-title">请在电脑端 GeminiWebBridge 窗口确认</div>
 <p style="margin:0 0 4px">核对下方 6 位验证码一致后点击「批准登录」：</p>
 <div class="code">{vcode}</div>
 <div class="status" id="authStatus" data-req-id="{req_id}">正在等待桌面端确认…</div>

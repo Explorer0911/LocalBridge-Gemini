@@ -3,8 +3,12 @@
 
 # Dependencies and build output
 node_modules/
+__pycache__/
+*.py[cod]
 dist/
 src-tauri/target/
+runtime/tailscale-funnel/tsnet-funnel.exe
+runtime/tailscale-funnel/THIRD-PARTY-LICENSES.txt
 
 # Local release evidence and generated public snapshots
 release-artifacts/preflight/

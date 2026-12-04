@@ -7,7 +7,11 @@ using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Windows.Forms;
 
+[assembly: AssemblyTitle("GeminiWebBridge")]
+[assembly: AssemblyProduct("GeminiWebBridge")]
+
 internal static class Launcher {
+    private const string ProductName = "GeminiWebBridge";
     [STAThread]
     private static int Main(string[] args) {
         try {
@@ -46,14 +50,14 @@ internal static class Launcher {
                         return 0;
                     }
                 }
-                Process.Start(new ProcessStartInfo(Path.Combine(root, "GeminiWebBridgeHost.exe")) {
+                Process.Start(new ProcessStartInfo(Path.Combine(root, ProductName + ".exe")) {
                     WorkingDirectory = root, UseShellExecute = false
                 });
             }
             return 0;
         } catch (Exception e) {
             if (Array.IndexOf(args, "--verify") < 0)
-                MessageBox.Show(e.Message, "Gemini Web Bridge", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(e.Message, ProductName, MessageBoxButtons.OK, MessageBoxIcon.Error);
             Console.Error.WriteLine(e.Message);
             return 1;
         }

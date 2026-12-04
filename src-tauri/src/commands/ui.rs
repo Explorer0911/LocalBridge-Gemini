@@ -573,7 +573,7 @@ fn reconcile_explicit_permission(lifecycle: &DesktopLifecycle) -> UiResult<()> {
         OperationError::new(
             "Authority.ExecutableUnavailable",
             ErrorCategory::Unavailable,
-            "Unable to locate the LocalBridge executable",
+            "Unable to locate the GeminiWebBridge executable",
             true,
         )
     })?;
@@ -1043,10 +1043,10 @@ fn runtime_fault_message(fault: &RuntimeFault) -> &'static str {
             "项目目录不可用，请返回项目与权限页面重新选择"
         }
         RuntimeFault::RuntimeMissing | RuntimeFault::RuntimeChecksumMismatch => {
-            "本地运行环境缺失或损坏，请重新安装 LocalBridge"
+            "本地运行环境缺失或损坏，请重新安装 GeminiWebBridge"
         }
         RuntimeFault::ProcessOwnershipFailed => {
-            "本地服务进程无法安全启动，请重启 LocalBridge 后重试"
+            "本地服务进程无法安全启动，请重启 GeminiWebBridge 后重试"
         }
         RuntimeFault::McpSpawnFailed | RuntimeFault::McpHealthTimeout | RuntimeFault::McpExited => {
             "编码服务启动失败，请重试"
@@ -1058,7 +1058,7 @@ fn runtime_fault_message(fault: &RuntimeFault) -> &'static str {
         RuntimeFault::RuntimeKeyMissing => "Runtime API Key未配置，请返回 OpenAI 页面重新保存",
         RuntimeFault::SecretStoreFailed => "无法读取 Windows 安全凭据中的Runtime API Key",
         RuntimeFault::SecretInjectionUnsupported => {
-            "Runtime API Key无法安全注入 Tunnel，请重新安装 LocalBridge"
+            "Runtime API Key无法安全注入 Tunnel，请重新安装 GeminiWebBridge"
         }
         RuntimeFault::TunnelAuthFailed => {
             "OpenAI Tunnel 鉴权失败，请检查Runtime API Key与 Tunnel 权限"

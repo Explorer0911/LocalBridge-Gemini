@@ -58,25 +58,6 @@ pub async fn get_onboarding_state(app: AppHandle) -> UiResult<OnboardingState> {
 }
 
 #[tauri::command]
-pub async fn select_local_gemini(app: AppHandle) -> UiResult<()> {
-    let store = StartupProfileStore::new(app_data_dir(&app)?.join(STARTUP_PROFILE_FILE_NAME));
-    let mut profile = store.load().map_err(|_| "无法读取启动配置".to_string())?;
-    let lifecycle = app.state::<DesktopLifecycle>();
-    if profile.validated_tunnel_id().map_err(|_| "无法读取旧连接".to_string())?.is_some() {
-        let stopped = lifecycle.stop_services_for_manual_action();
-        if stopped.tunnel_stop_failed || stopped.lower_runtime_stop_failed || stopped.privilege_stop_failed {
-            return Err(UiError::internal("Ui.ModeSwitchStopFailed", "旧服务未完全停止，请退出应用后重试"));
-        }
-    }
-    profile.clear_tunnel_id();
-    profile.local_only = true;
-    store.save(&profile).map_err(|_| "无法保存本地模式".to_string())?;
-    lifecycle.set_desired_connection(None);
-    ui::refresh_settings_snapshot(&app, &lifecycle)?;
-    Ok(())
-}
-
-#[tauri::command]
 pub async fn save_onboarding_connection(
     tunnel_id: String,
     runtime_key: String,

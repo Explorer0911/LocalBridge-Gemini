@@ -9,6 +9,7 @@ use tauri::{
 };
 
 use crate::app::DesktopLifecycle;
+use crate::PRODUCT_NAME;
 
 pub const MAIN_WINDOW_LABEL: &str = "main";
 const TRAY_ID: &str = "localbridge-tray";
@@ -55,7 +56,7 @@ pub fn ensure_main_window<R: Runtime>(
 
     let window =
         WebviewWindowBuilder::new(app, MAIN_WINDOW_LABEL, WebviewUrl::App("index.html".into()))
-            .title("Gemini Web Bridge")
+            .title(PRODUCT_NAME)
             .visible(false)
             .inner_size(780.0, 620.0)
             .min_inner_size(780.0, 620.0)
@@ -86,7 +87,13 @@ pub fn sync_main_webview_to_client<R: Runtime>(
 }
 
 pub fn install_tray<R: Runtime>(app: &AppHandle<R>) -> Result<(), TraySetupError> {
-    let open = MenuItem::with_id(app, MENU_OPEN_ID, "打开 Gemini Web Bridge", true, None::<&str>)?;
+    let open = MenuItem::with_id(
+        app,
+        MENU_OPEN_ID,
+        format!("打开 {PRODUCT_NAME}"),
+        true,
+        None::<&str>,
+    )?;
     let exit = MenuItem::with_id(app, MENU_EXIT_ID, "退出", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open, &exit])?;
     let scale_factor = app
@@ -96,7 +103,7 @@ pub fn install_tray<R: Runtime>(app: &AppHandle<R>) -> Result<(), TraySetupError
     let icon = tray_icon_from_frozen_ico(FROZEN_TRAY_ICON_ICO, scale_factor)?;
 
     TrayIconBuilder::with_id(TRAY_ID)
-        .tooltip("Gemini Web Bridge · Gemini 工具")
+        .tooltip(PRODUCT_NAME)
         .icon(icon)
         .menu(&menu)
         .show_menu_on_left_click(false)

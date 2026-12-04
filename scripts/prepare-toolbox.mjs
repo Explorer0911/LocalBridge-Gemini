@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -55,9 +55,16 @@ const install = async (destination, expected, prepare) => {
   if (!(await valid(destination, expected))) throw new Error(`toolbox executable SHA256 mismatch: ${destination}`);
 };
 
-await rm(stage, { recursive: true, force: true });
 const bin = join(stage, "bin");
 await mkdir(bin, { recursive: true });
+for (const entry of await readdir(stage, { withFileTypes: true })) {
+  if (entry.name !== "bin") await rm(join(stage, entry.name), { recursive: true, force: true });
+}
+const expectedEntries = new Set(["aria2c.exe", "7z.exe", "jq.exe", "curl.cmd"]);
+for (const entry of await readdir(bin, { withFileTypes: true })) {
+  if (!expectedEntries.has(entry.name) || !entry.isFile())
+    await rm(join(bin, entry.name), { recursive: true, force: true });
+}
 await install(join(bin, "aria2c.exe"), tools.aria2c.executableSha256, async (destination) => {
   const archive = await download(tools.aria2c);
   const out = join(extract, "aria2c");
@@ -80,5 +87,8 @@ await install(join(bin, "jq.exe"), tools.jq.executableSha256, async (destination
   await copyFile(await download(tools.jq), destination);
 });
 
-await writeFile(join(bin, "curl.cmd"), "@echo off\r\n\"%SystemRoot%\\System32\\curl.exe\" %*\r\n", "utf8");
+const curlShim = join(bin, "curl.cmd");
+const curlText = "@echo off\r\n\"%SystemRoot%\\System32\\curl.exe\" %*\r\n";
+if (!existsSync(curlShim) || (await readFile(curlShim, "utf8")) !== curlText)
+  await writeFile(curlShim, curlText, "utf8");
 console.log("TOOLBOX_PREPARE=PASS aria2c=1.37.0 7z=26.02 jq=1.8.2 runtime_download=false");

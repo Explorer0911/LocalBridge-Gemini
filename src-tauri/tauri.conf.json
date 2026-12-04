@@ -1,10 +1,10 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Gemini Web Bridge",
+  "productName": "GeminiWebBridge",
   "version": "0.1.5",
   "identifier": "com.geminiwebbridge.desktop",
   "build": {
-    "beforeDevCommand": "npm run dev",
+    "beforeDevCommand": "node scripts/build-tsnet-funnel.mjs --dev && npm run dev",
     "beforeBuildCommand": "node scripts/prepare-lb018-resources.mjs && npm run build",
     "devUrl": "http://127.0.0.1:1420",
     "frontendDist": "../tests/artifacts/frontend-dist"
@@ -21,10 +21,10 @@
     "icon": ["../assets/icons/gemini-web-bridge.ico"],
     "externalBin": [],
     "resources": {
-      "../gemini/": "gemini/",
       "../runtime/python/": "runtime/python/",
       "../runtime/coding-tools-mcp/": "runtime/coding-tools-mcp/",
       "../runtime/tunnel-client/": "runtime/tunnel-client/",
+      "target/tsnet-bundle/": "runtime/tailscale-funnel/",
       "target/toolbox-stage/": "runtime/toolbox/",
       "target/release-stage/localbridge-privileged-broker.exe": "localbridge-privileged-broker.exe",
       "../runtime-manifest.toml": "runtime-manifest.toml",

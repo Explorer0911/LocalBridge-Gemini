@@ -18,13 +18,12 @@ pub mod tunnel;
 pub mod workspace;
 mod web_bridge;
 
-pub const PRODUCT_NAME: &str = "LocalBridge";
+pub const PRODUCT_NAME: &str = "GeminiWebBridge";
 
 macro_rules! localbridge_invoke_handler {
     ($($extra:path),* $(,)?) => {
         tauri::generate_handler![
             commands::ui::get_main_projection,
-            commands::gemini::gemini_connector,
             web_bridge::gemini_web_load_config,
             web_bridge::gemini_web_start,
             web_bridge::gemini_web_choose_folder,
@@ -35,7 +34,15 @@ macro_rules! localbridge_invoke_handler {
             web_bridge::gemini_web_set_auto_start,
             web_bridge::gemini_web_set_presets,
             web_bridge::gemini_web_status,
+            web_bridge::gemini_web_clear_logs,
+            web_bridge::gemini_web_cancel_preset_task,
+            web_bridge::gemini_web_loopback_connection,
+            web_bridge::gemini_web_context_bundle,
+            web_bridge::gemini_web_context_summary,
+            web_bridge::gemini_web_context_save,
             web_bridge::gemini_web_stop,
+            web_bridge::gemini_web_open_url,
+            web_bridge::gemini_web_tailscale_reset,
             web_bridge::gemini_web_review,
             web_bridge::gemini_web_set_permission,
             web_bridge::gemini_web_review_all,
@@ -63,7 +70,6 @@ macro_rules! localbridge_invoke_handler {
             commands::ui::retry_update_check,
             commands::ui::open_github_releases,
             commands::onboarding::get_onboarding_state,
-            commands::onboarding::select_local_gemini,
             commands::onboarding::save_onboarding_connection,
             commands::onboarding::open_openai_tunnel_settings,
             commands::onboarding::open_openai_api_keys,
@@ -129,7 +135,7 @@ pub fn shutdown_web_bridge<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
 pub fn run() {
     build_app()
         .run(tauri::generate_context!())
-        .expect("LocalBridge 启动失败");
+        .expect("GeminiWebBridge 启动失败");
 }
 
 #[cfg(test)]
@@ -138,6 +144,6 @@ mod tests {
 
     #[test]
     fn product_name_is_stable() {
-        assert_eq!(PRODUCT_NAME, "LocalBridge");
+        assert_eq!(PRODUCT_NAME, "GeminiWebBridge");
     }
 }

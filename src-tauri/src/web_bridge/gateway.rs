@@ -6,6 +6,7 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}},
     thread,
     time::{Duration, Instant},
 };
@@ -18,6 +19,7 @@ use crate::{
 use super::{
     HttpReply,
     oauth::{now_unix_ms, sha256_hex},
+    tasks::PresetTasks,
 };
 
 pub(crate) const LIMIT: usize = 256 * 1024;
@@ -58,7 +60,7 @@ const ALLOWED_EXTENSIONS: &[&str] = &[
     "hpp", "cs", "sql", "sh", "ps1", "bat", "cmd", "ini", "cfg", "f", "f90", "vue", "svelte",
 ];
 
-const IGNORED_TREE_DIRS: &[&str] = &[
+pub(super) const IGNORED_TREE_DIRS: &[&str] = &[
     ".git",
     "node_modules",
     "target",
@@ -195,6 +197,9 @@ pub(crate) struct Gateway {
     pub(crate) permission: PermissionLevel,
     pub(crate) allow_list_files: bool,
     workspace_root: Option<PathBuf>,
+    workspace_cancelled: Arc<AtomicBool>,
+    preset_slot: Arc<Mutex<()>>,
+    pub(super) preset_tasks: PresetTasks,
     pub(crate) presets: Vec<PresetCommand>,
     sessions: BTreeMap<String, Session>,
     session_store: Option<PathBuf>,
@@ -407,7 +412,7 @@ pub(crate) fn is_secret_path(rel_path: &str) -> bool {
     false
 }
 
-fn has_valid_segments(name: &str) -> bool {
+pub(super) fn has_valid_segments(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 400
         && name.split('/').all(|part| {
@@ -432,7 +437,7 @@ pub(crate) fn valid_path(name: &str) -> bool {
             })
 }
 
-fn valid_dir_arg(raw: Option<&str>) -> Option<&str> {
+pub(super) fn valid_dir_arg(raw: Option<&str>) -> Option<&str> {
     let trimmed = raw.unwrap_or("").trim();
     if trimmed.is_empty() || trimmed == "." {
         return Some(".");
@@ -478,7 +483,7 @@ fn ensure_parent_dirs(fs: &FilesystemService, rel_path: &str) -> Result<(), File
     Ok(())
 }
 
-fn tools(permission: PermissionLevel, allow_list_files: bool, presets: &[PresetCommand]) -> Value {
+fn tools(permission: PermissionLevel, allow_list_files: bool, presets: &[PresetCommand], has_tasks: bool) -> Value {
     let path = json!({"type":"string","description":"Relative path under the approved workspace, using /."});
     let mut list = Vec::new();
     if allow_list_files {
@@ -607,7 +612,7 @@ fn tools(permission: PermissionLevel, allow_list_files: bool, presets: &[PresetC
             list.push(json!({"name":"request_file_read","description":"Request local approval to share a UTF-8 text file (up to 256 KiB). Receive a request_id; check it later with check_file_request. Use the returned SHA-256 when requesting replacement.","inputSchema":{"type":"object","properties":{"path":path},"required":["path"],"additionalProperties":false},"annotations":{"readOnlyHint":true,"openWorldHint":false}}));
             list.push(json!({"name":"request_file_create","description":"Propose a NEW UTF-8 file (up to 256 KiB), shown for local approval. Does not overwrite files. Receive a request_id and check it later with check_file_request.","inputSchema":{"type":"object","properties":{"path":path,"content":{"type":"string"}},"required":["path","content"],"additionalProperties":false},"annotations":{"readOnlyHint":false,"destructiveHint":false,"openWorldHint":false}}));
             list.push(json!({"name":"request_file_replace","description":"Propose replacement content for a previously read UTF-8 file (up to 256 KiB). Send the expected SHA-256 from that read. Wait for local approval and use check_file_request.","inputSchema":{"type":"object","properties":{"path":path,"content":{"type":"string"},"expected_sha256":{"type":"string","minLength":64,"maxLength":64}},"required":["path","content","expected_sha256"],"additionalProperties":false},"annotations":{"readOnlyHint":false,"destructiveHint":true,"openWorldHint":false}}));
-            list.push(json!({"name":"check_file_request","description":"Check the status of a previous request. If pending, ask the user to approve in Gemini Web Bridge; do not repeatedly poll.","inputSchema":{"type":"object","properties":{"request_id":{"type":"string"}},"required":["request_id"],"additionalProperties":false},"annotations":{"readOnlyHint":true,"openWorldHint":false}}));
+            list.push(json!({"name":"check_file_request","description":"Check the status of a previous request. If pending, ask the user to approve in GeminiWebBridge; do not repeatedly poll.","inputSchema":{"type":"object","properties":{"request_id":{"type":"string"}},"required":["request_id"],"additionalProperties":false},"annotations":{"readOnlyHint":true,"openWorldHint":false}}));
         }
         PermissionLevel::AutoRead => {
             list.push(json!({"name":"read_file","description":"Directly read a non-secret UTF-8 text file in the workspace (up to 256 KiB, optional start_line/end_line 1-based slice). Returns numbered lines and file SHA-256.","inputSchema":{"type":"object","properties":{"path":path,"start_line":{"type":"integer","minimum":1},"end_line":{"type":"integer","minimum":1}},"required":["path"],"additionalProperties":false},"annotations":{"readOnlyHint":true,"openWorldHint":false}}));
@@ -620,7 +625,7 @@ fn tools(permission: PermissionLevel, allow_list_files: bool, presets: &[PresetC
             list.push(git_log_tool);
             list.push(json!({"name":"request_file_create","description":"Propose a NEW UTF-8 file (up to 256 KiB), shown for local approval. Does not overwrite files. Receive a request_id and check it later with check_file_request.","inputSchema":{"type":"object","properties":{"path":path,"content":{"type":"string"}},"required":["path","content"],"additionalProperties":false},"annotations":{"readOnlyHint":false,"destructiveHint":false,"openWorldHint":false}}));
             list.push(json!({"name":"request_file_replace","description":"Propose replacement content for a previously read UTF-8 file (up to 256 KiB). Send the expected SHA-256 from that read. Wait for local approval and use check_file_request.","inputSchema":{"type":"object","properties":{"path":path,"content":{"type":"string"},"expected_sha256":{"type":"string","minLength":64,"maxLength":64}},"required":["path","content","expected_sha256"],"additionalProperties":false},"annotations":{"readOnlyHint":false,"destructiveHint":true,"openWorldHint":false}}));
-            list.push(json!({"name":"check_file_request","description":"Check the status of a previous write/create request. If pending, ask the user to approve in Gemini Web Bridge; do not repeatedly poll.","inputSchema":{"type":"object","properties":{"request_id":{"type":"string"}},"required":["request_id"],"additionalProperties":false},"annotations":{"readOnlyHint":true,"openWorldHint":false}}));
+            list.push(json!({"name":"check_file_request","description":"Check the status of a previous write/create request. If pending, ask the user to approve in GeminiWebBridge; do not repeatedly poll.","inputSchema":{"type":"object","properties":{"request_id":{"type":"string"}},"required":["request_id"],"additionalProperties":false},"annotations":{"readOnlyHint":true,"openWorldHint":false}}));
         }
         PermissionLevel::DirectReadWrite => {
             list.push(json!({"name":"read_file","description":"Directly read a non-secret UTF-8 text file in the workspace (up to 256 KiB, optional start_line/end_line 1-based slice). Returns numbered lines and file SHA-256.","inputSchema":{"type":"object","properties":{"path":path,"start_line":{"type":"integer","minimum":1},"end_line":{"type":"integer","minimum":1}},"required":["path"],"additionalProperties":false},"annotations":{"readOnlyHint":true,"openWorldHint":false}}));
@@ -723,6 +728,7 @@ fn tools(permission: PermissionLevel, allow_list_files: bool, presets: &[PresetC
         }));
     }
 
+    super::tasks::add_tools(&mut list, presets, has_tasks);
     json!({ "tools": list })
 }
 
@@ -866,19 +872,174 @@ fn clip_output(raw: String, max_bytes: usize) -> (String, bool) {
     )
 }
 
-fn read_bounded<R: Read>(mut reader: R, limit: usize) -> Vec<u8> {
+pub(super) fn outline_entries(path: &str, text: &str) -> (Vec<Value>, bool) {
+    fn symbol_kind(ext: &str, raw: &str, trimmed: &str) -> Option<&'static str> {
+        match ext {
+            "md" => {
+                let hashes = trimmed.bytes().take_while(|&b| b == b'#').count();
+                (1..=6).contains(&hashes)
+                    .then_some("heading")
+                    .filter(|_| trimmed.as_bytes().get(hashes) == Some(&b' '))
+            }
+            "toml" => {
+                if trimmed.starts_with('[') && trimmed.ends_with(']') {
+                    Some("section")
+                } else if !raw.starts_with([' ', '\t']) && !trimmed.starts_with('#') && trimmed.contains('=') {
+                    Some("key")
+                } else {
+                    None
+                }
+            }
+            "rs" => {
+                let s = trimmed
+                    .strip_prefix("pub(crate) ")
+                    .or_else(|| trimmed.strip_prefix("pub(super) "))
+                    .or_else(|| trimmed.strip_prefix("pub "))
+                    .unwrap_or(trimmed);
+                let s = s.strip_prefix("async ").unwrap_or(s);
+                let s = s.strip_prefix("unsafe ").unwrap_or(s);
+                if s.starts_with("fn ") {
+                    Some("fn")
+                } else if s.starts_with("struct ") {
+                    Some("struct")
+                } else if s.starts_with("enum ") {
+                    Some("enum")
+                } else if s.starts_with("trait ") {
+                    Some("trait")
+                } else if s.starts_with("impl") && s[4..].starts_with([' ', '<']) {
+                    Some("impl")
+                } else if s.starts_with("mod ") {
+                    Some("mod")
+                } else if s.starts_with("type ") {
+                    Some("type")
+                } else if s.starts_with("const ") {
+                    Some("const")
+                } else {
+                    None
+                }
+            }
+            "py" => {
+                if trimmed.starts_with("def ") || trimmed.starts_with("async def ") {
+                    Some("def")
+                } else if trimmed.starts_with("class ") {
+                    Some("class")
+                } else {
+                    None
+                }
+            }
+            "go" => {
+                if trimmed.starts_with("func ") {
+                    Some("func")
+                } else if trimmed.starts_with("type ") {
+                    Some("type")
+                } else {
+                    None
+                }
+            }
+            "js" | "jsx" | "mjs" | "cjs" | "ts" | "tsx" | "vue" | "svelte" => {
+                let s = trimmed.strip_prefix("export default ")
+                    .or_else(|| trimmed.strip_prefix("export "))
+                    .unwrap_or(trimmed);
+                let s = s.strip_prefix("async ").unwrap_or(s);
+                if s.starts_with("function ") {
+                    Some("function")
+                } else if s.starts_with("class ") {
+                    Some("class")
+                } else if s.starts_with("interface ") {
+                    Some("interface")
+                } else if s.starts_with("type ") {
+                    Some("type")
+                } else if s.starts_with("enum ") {
+                    Some("enum")
+                } else if trimmed.starts_with("export const ") || trimmed.starts_with("export let ") {
+                    Some("export")
+                } else {
+                    None
+                }
+            }
+            "java" | "kt" | "cs" | "c" | "cc" | "cpp" | "h" | "hpp" => {
+                for (kw, kind) in [
+                    ("class ", "class"),
+                    ("struct ", "struct"),
+                    ("interface ", "interface"),
+                    ("enum ", "enum"),
+                    ("namespace ", "namespace"),
+                    ("fun ", "fn"),
+                ] {
+                    if trimmed.starts_with(kw) || trimmed.contains(&format!(" {kw}")) {
+                        return Some(kind);
+                    }
+                }
+                None
+            }
+            _ => None,
+        }
+    }
+
+    let ext = Path::new(path)
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let mut entries = Vec::new();
+    let mut truncated = false;
+
+    if ext == "json" {
+        let mut depth = 0i32;
+        for (idx, line) in text.lines().enumerate() {
+            let trimmed = line.trim();
+            if depth == 1 && trimmed.starts_with('"') && trimmed.contains("\":") {
+                if let Some(key) = trimmed.strip_prefix('"').and_then(|s| s.split('"').next()) {
+                    entries.push(json!({ "line": idx + 1, "kind": "key", "text": key }));
+                    if entries.len() >= MAX_OUTLINE_ENTRIES {
+                        truncated = true;
+                        break;
+                    }
+                }
+            }
+            for ch in trimmed.chars() {
+                if ch == '{' {
+                    depth += 1;
+                } else if ch == '}' {
+                    depth -= 1;
+                }
+            }
+        }
+    } else {
+        for (idx, line) in text.lines().enumerate() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if let Some(kind) = symbol_kind(&ext, line, trimmed) {
+                let preview: String = trimmed.chars().take(160).collect();
+                entries.push(json!({ "line": idx + 1, "kind": kind, "text": preview }));
+                if entries.len() >= MAX_OUTLINE_ENTRIES {
+                    truncated = true;
+                    break;
+                }
+            }
+        }
+    }
+    (entries, truncated)
+}
+
+pub(super) type OutputObserver = Arc<dyn Fn(bool, &[u8]) + Send + Sync>;
+
+fn read_bounded<R: Read>(mut reader: R, limit: usize, observer: Option<OutputObserver>, stderr: bool) -> (Vec<u8>, bool) {
+    let mut truncated = false;
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
     while let Ok(n) = reader.read(&mut chunk) {
         if n == 0 {
             break;
         }
-        if buf.len() < limit {
-            let take = (limit - buf.len()).min(n);
-            buf.extend_from_slice(&chunk[..take]);
-        }
+        if let Some(observer) = &observer { observer(stderr, &chunk[..n]); }
+        let take = (limit - buf.len()).min(n);
+        buf.extend_from_slice(&chunk[..take]);
+        truncated |= take < n;
     }
-    buf
+    (buf, truncated)
 }
 
 impl Gateway {
@@ -906,12 +1067,25 @@ impl Gateway {
             permission,
             allow_list_files,
             workspace_root: None,
+            workspace_cancelled: Arc::new(AtomicBool::new(false)),
+            preset_slot: Arc::new(Mutex::new(())),
+            preset_tasks: PresetTasks::default(),
             presets: Vec::new(),
             sessions,
             session_store,
             tickets: BTreeMap::new(),
             changes: VecDeque::new(),
         }
+    }
+
+    pub(super) fn context_workspace(&self) -> Option<super::context::Workspace> {
+        Some(super::context::Workspace {
+            fs: self.fs.clone(),
+            root: self.workspace_root.clone()?,
+            preset_names: self.presets.iter().map(|preset| preset.name.clone()).collect(),
+            cancelled: Arc::clone(&self.workspace_cancelled),
+            bridge_stopped: None,
+        })
     }
 
     pub(crate) fn set_workspace_root(&mut self, root: PathBuf) {
@@ -969,7 +1143,15 @@ impl Gateway {
         self.permission = permission;
     }
 
+    pub(super) fn stop_tasks(&self) {
+        self.workspace_cancelled.store(true, Ordering::Release);
+        self.preset_tasks.cancel_active_workspace();
+    }
+
     pub(crate) fn set_workspace(&mut self, fs: FilesystemService) {
+        self.workspace_cancelled.store(true, Ordering::Release);
+        self.preset_tasks.cancel_and_clear();
+        self.workspace_cancelled = Arc::new(AtomicBool::new(false));
         self.fs = fs;
         self.tickets.clear();
         self.changes.clear();
@@ -1254,109 +1436,6 @@ impl Gateway {
     }
 
     fn file_outline_direct(&self, args: &Value, on_log: &dyn Fn(&str)) -> Value {
-        fn symbol_kind(ext: &str, raw: &str, trimmed: &str) -> Option<&'static str> {
-            match ext {
-                "md" => {
-                    let hashes = trimmed.bytes().take_while(|&b| b == b'#').count();
-                    (1..=6).contains(&hashes)
-                        .then_some("heading")
-                        .filter(|_| trimmed.as_bytes().get(hashes) == Some(&b' '))
-                }
-                "toml" => {
-                    if trimmed.starts_with('[') && trimmed.ends_with(']') {
-                        Some("section")
-                    } else if !raw.starts_with([' ', '\t']) && !trimmed.starts_with('#') && trimmed.contains('=') {
-                        Some("key")
-                    } else {
-                        None
-                    }
-                }
-                "rs" => {
-                    let s = trimmed
-                        .strip_prefix("pub(crate) ")
-                        .or_else(|| trimmed.strip_prefix("pub(super) "))
-                        .or_else(|| trimmed.strip_prefix("pub "))
-                        .unwrap_or(trimmed);
-                    let s = s.strip_prefix("async ").unwrap_or(s);
-                    let s = s.strip_prefix("unsafe ").unwrap_or(s);
-                    if s.starts_with("fn ") {
-                        Some("fn")
-                    } else if s.starts_with("struct ") {
-                        Some("struct")
-                    } else if s.starts_with("enum ") {
-                        Some("enum")
-                    } else if s.starts_with("trait ") {
-                        Some("trait")
-                    } else if s.starts_with("impl") && s[4..].starts_with([' ', '<']) {
-                        Some("impl")
-                    } else if s.starts_with("mod ") {
-                        Some("mod")
-                    } else if s.starts_with("type ") {
-                        Some("type")
-                    } else if s.starts_with("const ") {
-                        Some("const")
-                    } else {
-                        None
-                    }
-                }
-                "py" => {
-                    if trimmed.starts_with("def ") || trimmed.starts_with("async def ") {
-                        Some("def")
-                    } else if trimmed.starts_with("class ") {
-                        Some("class")
-                    } else {
-                        None
-                    }
-                }
-                "go" => {
-                    if trimmed.starts_with("func ") {
-                        Some("func")
-                    } else if trimmed.starts_with("type ") {
-                        Some("type")
-                    } else {
-                        None
-                    }
-                }
-                "js" | "jsx" | "mjs" | "cjs" | "ts" | "tsx" | "vue" | "svelte" => {
-                    let s = trimmed.strip_prefix("export default ")
-                        .or_else(|| trimmed.strip_prefix("export "))
-                        .unwrap_or(trimmed);
-                    let s = s.strip_prefix("async ").unwrap_or(s);
-                    if s.starts_with("function ") {
-                        Some("function")
-                    } else if s.starts_with("class ") {
-                        Some("class")
-                    } else if s.starts_with("interface ") {
-                        Some("interface")
-                    } else if s.starts_with("type ") {
-                        Some("type")
-                    } else if s.starts_with("enum ") {
-                        Some("enum")
-                    } else if trimmed.starts_with("export const ") || trimmed.starts_with("export let ") {
-                        Some("export")
-                    } else {
-                        None
-                    }
-                }
-                "java" | "kt" | "cs" | "c" | "cc" | "cpp" | "h" | "hpp" => {
-                    for (kw, kind) in [
-                        ("class ", "class"),
-                        ("struct ", "struct"),
-                        ("interface ", "interface"),
-                        ("enum ", "enum"),
-                        ("namespace ", "namespace"),
-                        ("fun ", "fn"),
-                    ] {
-                        if trimmed.starts_with(kw) || trimmed.contains(&format!(" {kw}")) {
-                            return Some(kind);
-                        }
-                    }
-                    None
-                }
-                _ => None,
-            }
-        }
-
         let Ok(parsed) = serde_json::from_value::<OutlineArgs>(args.clone()) else {
             return tool_error("Invalid file_outline arguments");
         };
@@ -1366,52 +1445,8 @@ impl Gateway {
         let Some(text) = self.read_utf8_text(&parsed.path) else {
             return tool_error("File is unavailable, binary, or exceeds 256 KiB");
         };
-        let ext = Path::new(&parsed.path)
-            .extension()
-            .and_then(|s| s.to_str())
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        let mut entries = Vec::new();
-        let mut truncated = false;
         let total_lines = text.lines().count();
-
-        if ext == "json" {
-            let mut depth = 0i32;
-            for (idx, line) in text.lines().enumerate() {
-                let trimmed = line.trim();
-                if depth == 1 && trimmed.starts_with('"') && trimmed.contains("\":") {
-                    if let Some(key) = trimmed.strip_prefix('"').and_then(|s| s.split('"').next()) {
-                        entries.push(json!({ "line": idx + 1, "kind": "key", "text": key }));
-                        if entries.len() >= MAX_OUTLINE_ENTRIES {
-                            truncated = true;
-                            break;
-                        }
-                    }
-                }
-                for ch in trimmed.chars() {
-                    if ch == '{' {
-                        depth += 1;
-                    } else if ch == '}' {
-                        depth -= 1;
-                    }
-                }
-            }
-        } else {
-            for (idx, line) in text.lines().enumerate() {
-                let trimmed = line.trim();
-                if trimmed.is_empty() {
-                    continue;
-                }
-                if let Some(kind) = symbol_kind(&ext, line, trimmed) {
-                    let preview: String = trimmed.chars().take(160).collect();
-                    entries.push(json!({ "line": idx + 1, "kind": kind, "text": preview }));
-                    if entries.len() >= MAX_OUTLINE_ENTRIES {
-                        truncated = true;
-                        break;
-                    }
-                }
-            }
-        }
+        let (entries, truncated) = outline_entries(&parsed.path, &text);
         on_log(&format!("提取文件大纲: {} ({} 项)", parsed.path, entries.len()));
         tool_result(
             json!({
@@ -1930,11 +1965,11 @@ impl Gateway {
             return tool_error("Source file is unavailable, binary, or exceeds 256 KiB");
         };
         let sha = sha256_hex(&content);
-        if self.fs.validate_new_file_path(&parsed.to).is_err() {
-            return tool_error("Destination file already exists or cannot be created");
-        }
         if ensure_parent_dirs(&self.fs, &parsed.to).is_err() {
             return tool_error("Cannot create parent directories for destination");
+        }
+        if self.fs.validate_new_file_path(&parsed.to).is_err() {
+            return tool_error("Destination file already exists or cannot be created");
         }
         if self
             .fs
@@ -1952,298 +1987,6 @@ impl Gateway {
         on_log(&format!("移动文件: {} -> {}", parsed.from, parsed.to));
         tool_result(
             json!({ "state": "moved", "from": parsed.from, "to": parsed.to, "sha256": sha }),
-            false,
-        )
-    }
-
-    fn run_git_readonly(&self, git_args: &[String]) -> Result<(Option<i32>, bool, String, String, bool), &'static str> {
-        let Some(root) = self.workspace_root.as_deref() else {
-            return Err("Workspace root is unavailable for git inspection");
-        };
-        let mut cmd = Command::new("git");
-        cmd.args(git_args)
-            .current_dir(root)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            cmd.creation_flags(CREATE_NO_WINDOW);
-        }
-        let started = Instant::now();
-        let mut child = cmd.spawn().map_err(|_| "git is not installed or unavailable")?;
-        let cap = MAX_GIT_OUTPUT_BYTES * 4;
-        let out_handle = child
-            .stdout
-            .take()
-            .map(|r| thread::spawn(move || read_bounded(r, cap)));
-        let err_handle = child
-            .stderr
-            .take()
-            .map(|r| thread::spawn(move || read_bounded(r, cap)));
-        let mut timed_out = false;
-        let exit_code = loop {
-            match child.try_wait() {
-                Ok(Some(status)) => break status.code(),
-                Ok(None) => {
-                    if started.elapsed() >= GIT_TIMEOUT {
-                        timed_out = true;
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        break None;
-                    }
-                    thread::sleep(Duration::from_millis(20));
-                }
-                Err(_) => break None,
-            }
-        };
-        let stdout_raw = out_handle
-            .and_then(|h| h.join().ok())
-            .map(|b| String::from_utf8_lossy(&b).into_owned())
-            .unwrap_or_default();
-        let stderr_raw = err_handle
-            .and_then(|h| h.join().ok())
-            .map(|b| String::from_utf8_lossy(&b).into_owned())
-            .unwrap_or_default();
-        let (stdout, out_trunc) = clip_output(strip_ansi(&stdout_raw), MAX_GIT_OUTPUT_BYTES);
-        let (stderr, err_trunc) = clip_output(strip_ansi(&stderr_raw), MAX_GIT_OUTPUT_BYTES / 2);
-        Ok((exit_code, timed_out, stdout, stderr, out_trunc || err_trunc))
-    }
-
-    fn git_status_direct(&self, on_log: &dyn Fn(&str)) -> Value {
-        let args = vec!["status".into(), "--short".into(), "--branch".into()];
-        match self.run_git_readonly(&args) {
-            Ok((code, timed_out, stdout, stderr, truncated)) => {
-                on_log("MCP 只读 Git: git_status");
-                tool_result(
-                    json!({
-                        "success": !timed_out && code == Some(0),
-                        "exit_code": code,
-                        "timed_out": timed_out,
-                        "truncated": truncated,
-                        "output": stdout,
-                        "stderr": stderr
-                    }),
-                    false,
-                )
-            }
-            Err(msg) => tool_error(msg),
-        }
-    }
-
-    fn git_diff_direct(&self, args: &Value, on_log: &dyn Fn(&str)) -> Value {
-        let Ok(parsed) = serde_json::from_value::<GitDiffArgs>(if args.is_null() {
-            json!({})
-        } else {
-            args.clone()
-        }) else {
-            return tool_error("Invalid git_diff arguments");
-        };
-        let mut git_args = vec!["diff".to_owned(), "--no-color".to_owned()];
-        if parsed.staged.unwrap_or(false) {
-            git_args.push("--cached".into());
-        }
-        if parsed.stat_only.unwrap_or(false) {
-            git_args.push("--stat".into());
-        }
-        if let Some(p) = parsed.path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            if !has_valid_segments(p) || is_secret_path(p) {
-                return tool_error("Path is restricted or unsupported");
-            }
-            git_args.push("--".into());
-            git_args.push(p.to_owned());
-        } else {
-            git_args.push("--".into());
-            git_args.push(".".into());
-            for excluded in [
-                ":(exclude)package-lock.json",
-                ":(exclude)yarn.lock",
-                ":(exclude)pnpm-lock.yaml",
-                ":(exclude)Cargo.lock",
-                ":(exclude)poetry.lock",
-            ] {
-                git_args.push(excluded.into());
-            }
-        }
-        match self.run_git_readonly(&git_args) {
-            Ok((code, timed_out, stdout, stderr, truncated)) => {
-                on_log("MCP 只读 Git: git_diff");
-                tool_result(
-                    json!({
-                        "success": !timed_out && code == Some(0),
-                        "exit_code": code,
-                        "timed_out": timed_out,
-                        "truncated": truncated,
-                        "diff": stdout,
-                        "stderr": stderr
-                    }),
-                    false,
-                )
-            }
-            Err(msg) => tool_error(msg),
-        }
-    }
-
-    fn git_log_direct(&self, args: &Value, on_log: &dyn Fn(&str)) -> Value {
-        let Ok(parsed) = serde_json::from_value::<GitLogArgs>(if args.is_null() {
-            json!({})
-        } else {
-            args.clone()
-        }) else {
-            return tool_error("Invalid git_log arguments");
-        };
-        let limit = parsed.limit.unwrap_or(15).clamp(1, 50);
-        let mut git_args = vec![
-            "log".to_owned(),
-            "-n".to_owned(),
-            limit.to_string(),
-            "--date=short".to_owned(),
-            "--pretty=format:%h %ad %an | %s".to_owned(),
-        ];
-        if let Some(p) = parsed.path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            if !has_valid_segments(p) || is_secret_path(p) {
-                return tool_error("Path is restricted or unsupported");
-            }
-            git_args.push("--".into());
-            git_args.push(p.to_owned());
-        }
-        match self.run_git_readonly(&git_args) {
-            Ok((code, timed_out, stdout, stderr, truncated)) => {
-                on_log("MCP 只读 Git: git_log");
-                tool_result(
-                    json!({
-                        "success": !timed_out && code == Some(0),
-                        "exit_code": code,
-                        "timed_out": timed_out,
-                        "truncated": truncated,
-                        "log": stdout,
-                        "stderr": stderr
-                    }),
-                    false,
-                )
-            }
-            Err(msg) => tool_error(msg),
-        }
-    }
-
-    fn run_preset_direct(&self, args: &Value, on_log: &dyn Fn(&str)) -> Value {
-        let Ok(parsed) = serde_json::from_value::<RunPresetArgs>(args.clone()) else {
-            return tool_error("Invalid run_preset arguments");
-        };
-        let Some(preset) = self
-            .presets
-            .iter()
-            .find(|p| p.name.eq_ignore_ascii_case(parsed.name.trim()))
-        else {
-            return tool_error("Preset not found in allowlist");
-        };
-        let Some(root) = self.workspace_root.as_deref() else {
-            return tool_error("Workspace root is unavailable for preset execution");
-        };
-
-        let program = {
-            #[cfg(windows)]
-            {
-                let lower = preset.command.to_ascii_lowercase();
-                if matches!(
-                    lower.as_str(),
-                    "npm" | "npx" | "pnpm" | "yarn" | "corepack"
-                ) {
-                    format!("{}.cmd", preset.command)
-                } else {
-                    preset.command.clone()
-                }
-            }
-            #[cfg(not(windows))]
-            {
-                preset.command.clone()
-            }
-        };
-
-        let mut cmd = Command::new(&program);
-        cmd.args(&preset.args)
-            .current_dir(root)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            cmd.creation_flags(CREATE_NO_WINDOW);
-        }
-
-        on_log(&format!("执行预设命令: {}", preset.name));
-        let started = Instant::now();
-        let mut child = match cmd.spawn() {
-            Ok(c) => c,
-            Err(err) => {
-                return tool_error(&format!(
-                    "Failed to spawn preset '{}': {err}",
-                    preset.name
-                ));
-            }
-        };
-
-        let cap = MAX_PRESET_OUTPUT_BYTES * 4;
-        let out_handle = child
-            .stdout
-            .take()
-            .map(|r| thread::spawn(move || read_bounded(r, cap)));
-        let err_handle = child
-            .stderr
-            .take()
-            .map(|r| thread::spawn(move || read_bounded(r, cap)));
-
-        let mut timed_out = false;
-        let exit_code = loop {
-            match child.try_wait() {
-                Ok(Some(status)) => break status.code(),
-                Ok(None) => {
-                    if started.elapsed() >= PRESET_TIMEOUT {
-                        timed_out = true;
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        break None;
-                    }
-                    thread::sleep(Duration::from_millis(25));
-                }
-                Err(_) => break None,
-            }
-        };
-
-        let stdout_raw = out_handle
-            .and_then(|h| h.join().ok())
-            .map(|b| String::from_utf8_lossy(&b).into_owned())
-            .unwrap_or_default();
-        let stderr_raw = err_handle
-            .and_then(|h| h.join().ok())
-            .map(|b| String::from_utf8_lossy(&b).into_owned())
-            .unwrap_or_default();
-
-        let (stdout, out_trunc) = clip_output(strip_ansi(&stdout_raw), MAX_PRESET_OUTPUT_BYTES);
-        let (stderr, err_trunc) = clip_output(strip_ansi(&stderr_raw), MAX_PRESET_OUTPUT_BYTES);
-        let duration_ms = started.elapsed().as_millis() as u64;
-        on_log(&format!(
-            "预设命令完成: {} (code={:?}, {}ms{})",
-            preset.name,
-            exit_code,
-            duration_ms,
-            if timed_out { ", 超时" } else { "" }
-        ));
-        tool_result(
-            json!({
-                "preset": preset.name,
-                "exit_code": exit_code,
-                "success": !timed_out && exit_code == Some(0),
-                "timed_out": timed_out,
-                "duration_ms": duration_ms,
-                "truncated": out_trunc || err_trunc,
-                "stdout": stdout,
-                "stderr": stderr
-            }),
             false,
         )
     }
@@ -2305,24 +2048,6 @@ impl Gateway {
             }
             return self.find_files_direct(args, on_log);
         }
-        if kind == "git_status" {
-            if self.permission == PermissionLevel::Approval {
-                return tool_error("Direct git_status is disabled in Approval mode");
-            }
-            return self.git_status_direct(on_log);
-        }
-        if kind == "git_diff" {
-            if self.permission == PermissionLevel::Approval {
-                return tool_error("Direct git_diff is disabled in Approval mode");
-            }
-            return self.git_diff_direct(args, on_log);
-        }
-        if kind == "git_log" {
-            if self.permission == PermissionLevel::Approval {
-                return tool_error("Direct git_log is disabled in Approval mode");
-            }
-            return self.git_log_direct(args, on_log);
-        }
         if kind == "write_file" {
             if self.permission != PermissionLevel::DirectReadWrite {
                 return tool_error("Direct write_file requires DirectReadWrite mode");
@@ -2347,13 +2072,6 @@ impl Gateway {
             }
             return self.move_file_direct(args, on_log);
         }
-        if kind == "run_preset" {
-            if self.presets.is_empty() {
-                return tool_error("No allowlisted presets are configured");
-            }
-            return self.run_preset_direct(args, on_log);
-        }
-
         let Ok(args) = serde_json::from_value::<FileArgs>(args.clone()) else {
             return tool_error("Invalid file arguments");
         };
@@ -2450,7 +2168,7 @@ impl Gateway {
         on_log(&format!("待审批文件操作 ({action}): {}", args.path));
         on_new_ticket(&id);
         tool_result(
-            json!({"state":"pending","request_id":id,"instruction":"Approve in Gemini Web Bridge, then check this request."}),
+            json!({"state":"pending","request_id":id,"instruction":"Approve in GeminiWebBridge, then check this request."}),
             false,
         )
     }
@@ -2540,16 +2258,16 @@ impl Gateway {
         owner: &str,
         on_new_ticket: &dyn Fn(&str),
         on_log: &dyn Fn(&str),
-    ) -> HttpReply {
+    ) -> RpcDispatch {
         self.expire();
         if req.method == "GET" {
-            return HttpReply::method_not_allowed("POST, DELETE");
+            return RpcDispatch::Reply(HttpReply::method_not_allowed("POST, DELETE"));
         }
         let Ok(session) = req.unique_header("Mcp-Session-Id") else {
-            return HttpReply::empty("400 Bad Request");
+            return RpcDispatch::Reply(HttpReply::empty("400 Bad Request"));
         };
         let Ok(protocol) = req.unique_header("MCP-Protocol-Version") else {
-            return HttpReply::empty("400 Bad Request");
+            return RpcDispatch::Reply(HttpReply::empty("400 Bad Request"));
         };
         if req.method == "POST"
             && req
@@ -2559,12 +2277,12 @@ impl Gateway {
                 .and_then(|s| s.split(';').next())
                 .is_none_or(|s| !s.trim().eq_ignore_ascii_case("application/json"))
         {
-            return HttpReply::empty("415 Unsupported Media Type");
+            return RpcDispatch::Reply(HttpReply::empty("415 Unsupported Media Type"));
         }
         let request: Value = if req.method == "POST" {
             match serde_json::from_slice(&req.body) {
                 Ok(msg) => msg,
-                Err(_) => return rpc_error(&Value::Null, -32700, "Parse error"),
+                Err(_) => return RpcDispatch::Reply(rpc_error(&Value::Null, -32700, "Parse error")),
             }
         } else {
             Value::Null
@@ -2576,14 +2294,14 @@ impl Gateway {
                 || method.is_empty()
                 || (!id.is_null() && !id.is_string() && !id.is_i64() && !id.is_u64()))
         {
-            return rpc_error(&Value::Null, -32600, "Invalid request");
+            return RpcDispatch::Reply(rpc_error(&Value::Null, -32600, "Invalid request"));
         }
         if req.method == "POST" && method == "initialize" {
             if id.is_null()
                 || session.is_some()
                 || request["params"]["protocolVersion"].as_str().is_none()
             {
-                return rpc_error(id, -32602, "Invalid initialization");
+                return RpcDispatch::Reply(rpc_error(id, -32602, "Invalid initialization"));
             }
             self.evict_oldest_session_if_full();
             let session_id = crate::security::random_prefixed_id("gb-session-");
@@ -2620,69 +2338,463 @@ impl Gateway {
                 }),
             );
             reply.session = Some(session_id);
-            return reply;
+            return RpcDispatch::Reply(reply);
         }
         let Some(key) = session else {
-            return HttpReply::empty("400 Bad Request");
+            return RpcDispatch::Reply(HttpReply::empty("400 Bad Request"));
         };
         let key = key.trim();
         if key.is_empty() || key.len() > MAX_SESSION_ID_LEN {
-            return HttpReply::empty("400 Bad Request");
+            return RpcDispatch::Reply(HttpReply::empty("400 Bad Request"));
         }
         let session_hash = sha256_hex(key);
         let now = now_unix_ms();
         let mut should_persist = false;
         if let Some(s) = self.sessions.get_mut(&session_hash) {
             if s.owner != owner {
-                return HttpReply::empty("404 Not Found");
+                return RpcDispatch::Reply(HttpReply::empty("404 Not Found"));
             }
             if protocol.is_some_and(|v| v != s.version) {
-                return HttpReply::empty("400 Bad Request");
+                return RpcDispatch::Reply(HttpReply::empty("400 Bad Request"));
             }
             if now.saturating_sub(s.last_used_ms) >= SESSION_TOUCH_PERSIST_MS {
                 should_persist = true;
             }
             s.last_used_ms = now;
-        } else if req.method == "POST" {
-            // Self-heal session for already OAuth-authenticated clients after restart or LRU eviction.
-            self.evict_oldest_session_if_full();
-            let version = normalize_protocol_version(protocol);
-            self.sessions.insert(
-                session_hash.clone(),
-                Session {
-                    owner: owner.into(),
-                    last_used_ms: now,
-                    version: version.to_owned(),
-                },
-            );
-            should_persist = true;
-            on_log("已自动恢复已认证客户端的 MCP 会话");
         } else {
-            return HttpReply::empty("404 Not Found");
+            // A missing record cannot prove that this session belonged to the caller.
+            // Clients receiving 404 must initialize a fresh session.
+            return RpcDispatch::Reply(HttpReply::empty("404 Not Found"));
         }
         if req.method == "DELETE" {
             self.sessions.remove(&session_hash);
             self.persist_sessions();
             self.expire();
             on_log("MCP 会话已关闭");
-            return HttpReply::empty("204 No Content");
+            return RpcDispatch::Reply(HttpReply::empty("204 No Content"));
         }
         if should_persist {
             self.persist_sessions();
         }
         if req.method != "POST" {
-            return HttpReply::method_not_allowed("POST, DELETE");
+            return RpcDispatch::Reply(HttpReply::method_not_allowed("POST, DELETE"));
         }
         if id.is_null() {
-            return HttpReply::empty("202 Accepted");
+            return RpcDispatch::Reply(HttpReply::empty("202 Accepted"));
         }
-        match method {
+        let reply = match method {
             "ping" => rpc_ok(id, json!({})),
-            "tools/list" => rpc_ok(id, tools(self.permission, self.allow_list_files, &self.presets)),
+            "tools/list" => rpc_ok(id, tools(self.permission, self.allow_list_files, &self.presets, self.preset_tasks.has_tasks())),
             "tools/call" => {
-                rpc_ok(id, self.call(owner, &request["params"], on_new_ticket, on_log))
+                let params = &request["params"];
+                let name = params["name"].as_str().unwrap_or("");
+                if super::tasks::is_task_tool(name) {
+                    let result = self.preset_tasks.call(
+                        owner, name, &params["arguments"], &self.presets,
+                        self.workspace_root.as_deref(), &self.workspace_cancelled, &self.preset_slot,
+                    );
+                    on_log(&format!("MCP 工具调用: {name}"));
+                    return RpcDispatch::Reply(rpc_ok(id, match result {
+                        Ok(value) => tool_result(value, false),
+                        Err(error) => tool_error(&error),
+                    }));
+                }
+                if matches!(name, "run_preset" | "git_status" | "git_diff" | "git_log") {
+                    return match self.prepare_command(id, name, &params["arguments"]) {
+                        Ok(command) => RpcDispatch::Command(command),
+                        Err(message) => RpcDispatch::Reply(rpc_ok(id, tool_error(message))),
+                    };
+                }
+                rpc_ok(id, self.call(owner, params, on_new_ticket, on_log))
             }
             _ => rpc_error(id, -32601, "Method not found"),
+        };
+        RpcDispatch::Reply(reply)
+    }
+
+    fn prepare_command(
+        &self,
+        id: &Value,
+        name: &str,
+        args: &Value,
+    ) -> Result<DeferredCommand, &'static str> {
+        let kind = match name {
+            "run_preset" => {
+                if self.presets.is_empty() {
+                    return Err("No allowlisted presets are configured");
+                }
+                let parsed = serde_json::from_value::<RunPresetArgs>(args.clone())
+                    .map_err(|_| "Invalid run_preset arguments")?;
+                let preset = self.presets.iter()
+                    .find(|p| p.name.eq_ignore_ascii_case(parsed.name.trim()))
+                    .ok_or("Preset not found in allowlist")?;
+                CommandKind::Preset(preset.clone(), Arc::clone(&self.preset_slot))
+            }
+            _ => {
+                if self.permission == PermissionLevel::Approval {
+                    return Err(match name {
+                        "git_status" => "Direct git_status is disabled in Approval mode",
+                        "git_diff" => "Direct git_diff is disabled in Approval mode",
+                        _ => "Direct git_log is disabled in Approval mode",
+                    });
+                }
+                CommandKind::Git(git_command(name, args)?)
+            }
+        };
+        Ok(DeferredCommand {
+            id: id.clone(),
+            root: self.workspace_root.clone().ok_or("Workspace root is unavailable")?,
+            cancelled: Arc::clone(&self.workspace_cancelled),
+            kind,
+        })
+    }
+}
+
+impl Drop for Gateway {
+    fn drop(&mut self) {
+        self.workspace_cancelled.store(true, Ordering::Release);
+        self.preset_tasks.cancel_and_clear();
+    }
+}
+
+struct GitCommand {
+    name: &'static str,
+    output_key: &'static str,
+    args: Vec<String>,
+}
+
+enum CommandKind {
+    Git(GitCommand),
+    Preset(PresetCommand, Arc<Mutex<()>>),
+}
+
+pub(crate) enum RpcDispatch {
+    Reply(HttpReply),
+    Command(DeferredCommand),
+}
+
+pub(crate) struct DeferredCommand {
+    id: Value,
+    root: PathBuf,
+    cancelled: Arc<AtomicBool>,
+    kind: CommandKind,
+}
+
+impl DeferredCommand {
+    pub(crate) fn execute(self, stopping: &AtomicBool, on_log: &dyn Fn(&str)) -> HttpReply {
+        let cancelled =
+            || stopping.load(Ordering::Acquire) || self.cancelled.load(Ordering::Acquire);
+        let result = match self.kind {
+            CommandKind::Git(command) => execute_git(&self.root, command, &cancelled, on_log),
+            CommandKind::Preset(preset, slot) => match slot.try_lock() {
+                Ok(_guard) => execute_preset(&self.root, &preset, &cancelled, on_log),
+                Err(_) => tool_error("Another preset command is running"),
+            },
+        };
+        rpc_ok(&self.id, result)
+    }
+}
+
+fn git_command(name: &str, args: &Value) -> Result<GitCommand, &'static str> {
+    let args = if args.is_null() {
+        json!({})
+    } else {
+        args.clone()
+    };
+    let (name, output_key, mut git_args, path) = match name {
+        "git_status" => (
+            "git_status",
+            "output",
+            vec!["status".into(), "--short".into(), "--branch".into()],
+            None,
+        ),
+        "git_diff" => {
+            let parsed = serde_json::from_value::<GitDiffArgs>(args)
+                .map_err(|_| "Invalid git_diff arguments")?;
+            let mut git_args = vec!["diff".into(), "--no-color".into()];
+            if parsed.staged.unwrap_or(false) {
+                git_args.push("--cached".into());
+            }
+            if parsed.stat_only.unwrap_or(false) {
+                git_args.push("--stat".into());
+            }
+            ("git_diff", "diff", git_args, parsed.path)
+        }
+        "git_log" => {
+            let parsed = serde_json::from_value::<GitLogArgs>(args)
+                .map_err(|_| "Invalid git_log arguments")?;
+            let limit = parsed.limit.unwrap_or(15).clamp(1, 50);
+            let git_args = vec![
+                "log".into(),
+                "-n".into(),
+                limit.to_string(),
+                "--date=short".into(),
+                "--pretty=format:%h %ad %an | %s".into(),
+            ];
+            ("git_log", "log", git_args, parsed.path)
+        }
+        _ => return Err("Unknown Git tool"),
+    };
+    if let Some(path) = path
+        .as_deref()
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+    {
+        if !has_valid_segments(path) || is_secret_path(path) {
+            return Err("Path is restricted or unsupported");
+        }
+        git_args.extend(["--".into(), path.into()]);
+    } else if name == "git_diff" {
+        git_args.extend(
+            [
+                "--",
+                ".",
+                ":(exclude)package-lock.json",
+                ":(exclude)yarn.lock",
+                ":(exclude)pnpm-lock.yaml",
+                ":(exclude)Cargo.lock",
+                ":(exclude)poetry.lock",
+            ]
+            .map(String::from),
+        );
+    }
+    Ok(GitCommand {
+        name,
+        output_key,
+        args: git_args,
+    })
+}
+
+pub(super) struct CommandOutput {
+    pub(super) exit_code: Option<i32>,
+    pub(super) timed_out: bool,
+    pub(super) cancelled: bool,
+    pub(super) stdout: String,
+    pub(super) stderr: String,
+    pub(super) truncated: bool,
+}
+
+impl CommandOutput {
+    pub(super) fn success(&self) -> bool {
+        !self.timed_out && !self.cancelled && self.exit_code == Some(0)
+    }
+}
+
+fn execute_git(
+    root: &Path,
+    git: GitCommand,
+    cancelled: &dyn Fn() -> bool,
+    on_log: &dyn Fn(&str),
+) -> Value {
+    let mut command = Command::new("git");
+    command.args(&git.args);
+    match run_command(
+        command,
+        root,
+        GIT_TIMEOUT,
+        MAX_GIT_OUTPUT_BYTES,
+        MAX_GIT_OUTPUT_BYTES / 2,
+        cancelled,
+    ) {
+        Ok(output) => {
+            on_log(&format!("MCP 只读 Git: {}", git.name));
+            let payload = json!({
+                "success": output.success(),
+                "exit_code": output.exit_code,
+                "timed_out": output.timed_out,
+                "cancelled": output.cancelled,
+                "truncated": output.truncated,
+                (git.output_key): output.stdout,
+                "stderr": output.stderr
+            });
+            tool_result(payload, false)
+        }
+        Err(error) => tool_error(&format!("Git command failed: {error}")),
+    }
+}
+
+pub(super) fn preset_command(preset: &PresetCommand) -> Command {
+    let mut program = preset.command.clone();
+    if cfg!(windows)
+        && matches!(
+            program.to_ascii_lowercase().as_str(),
+            "npm" | "npx" | "pnpm" | "yarn" | "corepack",
+        )
+    {
+        program.push_str(".cmd");
+    }
+    let mut command = Command::new(program);
+    command.args(&preset.args);
+    command
+}
+
+fn execute_preset(
+    root: &Path,
+    preset: &PresetCommand,
+    cancelled: &dyn Fn() -> bool,
+    on_log: &dyn Fn(&str),
+) -> Value {
+    let command = preset_command(preset);
+    on_log(&format!("执行预设命令: {}", preset.name));
+    let started = Instant::now();
+    let output = match run_command(
+        command,
+        root,
+        PRESET_TIMEOUT,
+        MAX_PRESET_OUTPUT_BYTES,
+        MAX_PRESET_OUTPUT_BYTES,
+        cancelled,
+    ) {
+        Ok(output) => output,
+        Err(error) => {
+            on_log(&format!("预设命令失败: {}", preset.name));
+            return tool_error(&format!("Preset '{}' failed: {error}", preset.name));
+        }
+    };
+    let duration_ms = started.elapsed().as_millis() as u64;
+    let outcome = if output.cancelled {
+        ", 已取消"
+    } else if output.timed_out {
+        ", 超时"
+    } else {
+        ""
+    };
+    on_log(&format!(
+        "预设命令完成: {} (code={:?}, {duration_ms}ms{outcome})",
+        preset.name, output.exit_code,
+    ));
+    tool_result(
+        json!({
+            "preset": preset.name,
+            "exit_code": output.exit_code,
+            "success": output.success(),
+            "timed_out": output.timed_out,
+            "cancelled": output.cancelled,
+            "duration_ms": duration_ms,
+            "truncated": output.truncated,
+            "stdout": output.stdout,
+            "stderr": output.stderr,
+        }),
+        false,
+    )
+}
+
+pub(super) fn run_command(
+    command: Command,
+    root: &Path,
+    timeout: Duration,
+    stdout_limit: usize,
+    stderr_limit: usize,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<CommandOutput, String> {
+    run_command_observed(command, root, timeout, stdout_limit, stderr_limit, cancelled, None)
+}
+
+pub(super) fn run_command_observed(
+    mut command: Command,
+    root: &Path,
+    timeout: Duration,
+    stdout_limit: usize,
+    stderr_limit: usize,
+    cancelled: &dyn Fn() -> bool,
+    observer: Option<OutputObserver>,
+) -> Result<CommandOutput, String> {
+    if cancelled() {
+        return Err("Command was cancelled before execution".into());
+    }
+    command
+        .current_dir(root)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    let (mut child, job) = crate::runtime::spawn_in_kill_on_close_job(&mut command)
+        .map_err(|error| error.to_string())?;
+    #[cfg(not(windows))]
+    let mut child = command.spawn().map_err(|error| error.to_string())?;
+
+    let started = Instant::now();
+    let stdout = child.stdout.take().expect("piped stdout");
+    let stderr = child.stderr.take().expect("piped stderr");
+    let out_observer = observer.clone();
+    let out_reader = thread::spawn(move || read_bounded(stdout, stdout_limit * 4, out_observer, false));
+    let err_reader = thread::spawn(move || read_bounded(stderr, stderr_limit * 4, observer, true));
+    let (status, timed_out, was_cancelled) = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break (Ok(status.code()), false, false),
+            Err(error) => break (Err(error), false, false),
+            Ok(None) => {}
+        }
+        let was_cancelled = cancelled();
+        let timed_out = !was_cancelled && started.elapsed() >= timeout;
+        if was_cancelled || timed_out {
+            break (Ok(None), timed_out, was_cancelled);
+        }
+        thread::sleep(Duration::from_millis(20));
+    };
+
+    // Closing the job before joining the readers also releases pipes inherited
+    // by descendants whose root process exited normally.
+    #[cfg(windows)]
+    drop(job);
+    #[cfg(not(windows))]
+    if !matches!(status, Ok(Some(_))) {
+        let _ = child.kill();
+    }
+    let _ = child.wait();
+    let (stdout, out_trunc) = out_reader.join().unwrap_or_default();
+    let (stderr, err_trunc) = err_reader.join().unwrap_or_default();
+    let (stdout, out_clipped) =
+        clip_output(strip_ansi(&String::from_utf8_lossy(&stdout)), stdout_limit);
+    let (stderr, err_clipped) =
+        clip_output(strip_ansi(&String::from_utf8_lossy(&stderr)), stderr_limit);
+    Ok(CommandOutput {
+        exit_code: status.map_err(|error| error.to_string())?,
+        timed_out,
+        cancelled: was_cancelled,
+        stdout,
+        stderr,
+        truncated: out_trunc || err_trunc || out_clipped || err_clipped,
+    })
+}
+
+#[cfg(all(test, windows))]
+mod command_tests {
+    use super::*;
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::{
+        Foundation::{ERROR_INVALID_PARAMETER, WAIT_OBJECT_0},
+        System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject},
+    };
+
+    #[test]
+    fn command_reaps_descendants_after_root_exit_and_timeout() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let python = root.join("runtime/python/python.exe");
+        for (tail, timeout, timed_out) in [
+            ("", Duration::from_secs(5), false),
+            ("; time.sleep(30)", Duration::from_secs(2), true),
+        ] {
+            let mut command = Command::new(&python);
+            command.args(["-B", "-c", &format!(
+                "import subprocess, sys, time; child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)']); print(child.pid, flush=True){tail}"
+            )]);
+            let output = run_command(command, root, timeout, 4096, 4096, &|| false).unwrap();
+            assert_eq!(output.timed_out, timed_out, "{}", output.stderr);
+            let pid: u32 = output.stdout.trim().parse().unwrap();
+            let process = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
+            if process.is_null() {
+                assert_eq!(
+                    std::io::Error::last_os_error().raw_os_error(),
+                    Some(ERROR_INVALID_PARAMETER as i32)
+                );
+            } else {
+                let process = unsafe { OwnedHandle::from_raw_handle(process) };
+                assert_eq!(
+                    unsafe { WaitForSingleObject(process.as_raw_handle(), 1000) },
+                    WAIT_OBJECT_0
+                );
+            }
         }
     }
 }

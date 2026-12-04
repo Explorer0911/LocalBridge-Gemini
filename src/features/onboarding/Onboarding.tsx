@@ -3,9 +3,9 @@ import { WizardFrame } from "../../components/WizardFrame";
 import { ReadinessCheck } from "../../components/ReadinessCheck";
 import { AdminModeWarning } from "../../components/AdminModeWarning";
 import { bridge, type AccessCode, type MainProjection, uiErrorMessage } from "../../bridge";
+import { APP_NAME } from "../../appModel";
 import { accessText } from "../../presentation";
 import { onboardingApi, type OnboardingState } from "./api";
-import { invoke } from "@tauri-apps/api/core";
 import "./onboarding.css";
 
 const KEY_HINT = "Runtime API Key 仅保存在 Windows 安全凭据中。";
@@ -20,7 +20,6 @@ export function Onboarding({ initial, onComplete, previewMode = false }: { initi
     && typeof window !== "undefined"
     && new URLSearchParams(window.location.search).get("lb016-e2e") === "permission-geometry";
   const [step, setStep] = useState(permissionGeometryE2e ? 3 : 1);
-  const [localOnly, setLocalOnly] = useState(false);
   const [state, setState] = useState(initial);
   const [main, setMain] = useState<MainProjection | null>(null);
   const [tunnelId, setTunnelId] = useState(initial.tunnelId ?? "");
@@ -184,7 +183,7 @@ export function Onboarding({ initial, onComplete, previewMode = false }: { initi
       setState(readyState);
       setMain(await bridge.read());
       setSelectedFolder("");
-      if (localOnly) { await onboardingApi.complete(); onComplete(); } else setStep(4);
+      setStep(4);
     } catch (value) {
       setError(messageFrom(value, "本地服务启动失败，请重试"));
     } finally {
@@ -241,8 +240,8 @@ export function Onboarding({ initial, onComplete, previewMode = false }: { initi
   if (permissionGeometryFailed) return <main className="onboarding-geometry-failed" data-lb016-permission-geometry="fail" />;
 
   if (step === 1) return (
-    <WizardFrame step={1} title="Gemini 本地文件桥接" footer={<><button className="primary" onClick={async () => {try {await invoke("select_local_gemini");setLocalOnly(true);setStep(3)} catch(e) {setError(messageFrom(e,"无法启用本地模式"))}}}>仅本机 Gemini</button></>}>
-      <p className="onboarding-copy">Antigravity 可以直接连接本机工作区。</p>{error && <p role="alert">{error}</p>}
+    <WizardFrame step={1} title={APP_NAME} footer={<button className="primary" onClick={() => setStep(2)}>开始设置</button>}>
+      <p className="onboarding-copy">连接 OpenAI 隧道后，就可以选择项目和权限。</p>
     </WizardFrame>
   );
 
@@ -258,7 +257,7 @@ export function Onboarding({ initial, onComplete, previewMode = false }: { initi
   );
 
   if (step === 3) return (<>
-    <WizardFrame step={3} title="项目与权限" footer={<><button className="secondary" disabled={preparingProject} onClick={() => setStep(localOnly ? 1 : 2)}>返回</button><button className="primary" disabled={preparingProject || (!selectedFolder && !rememberedProject)} onClick={() => void saveProjectAndPermission()}>{preparingProject ? "正在启动…" : "继续"}</button></>}>
+    <WizardFrame step={3} title="项目与权限" footer={<><button className="secondary" disabled={preparingProject} onClick={() => setStep(2)}>返回</button><button className="primary" disabled={preparingProject || (!selectedFolder && !rememberedProject)} onClick={() => void saveProjectAndPermission()}>{preparingProject ? "正在启动…" : "继续"}</button></>}>
       {main?.projects?.length ? <div className="onboarding-field"><label htmlFor="remembered-project">已保存项目</label><select id="remembered-project" value={rememberedProject} onChange={(event) => { setRememberedProject(event.target.value); setSelectedFolder(""); }}><option value="">选择项目</option>{main.projects.map((item) => <option key={item.id} value={item.id}>{item.path}</option>)}</select></div> : null}
       <div className="onboarding-folder-row"><button className="secondary" onClick={() => void chooseFolder()}>选择项目文件夹</button><span className="onboarding-selected-folder">{selectedFolder || chosenProject?.path || "尚未选择"}</span></div>
       <div className="onboarding-permissions">{(["edit", "full", "admin"] as AccessCode[]).map((mode) => { const selected = main?.effectivePermission === mode; const pending = main?.permission === mode && main?.permissionReconciliation !== "converged"; return <button key={mode} disabled={preparingProject || main?.authorityStatus !== "ready"} className={`choice onboarding-permission ${mode === "admin" ? "admin-choice" : ""} ${selected ? "selected" : ""} ${pending ? "pending" : ""}`} aria-pressed={selected} onClick={() => void choosePermission(mode)}><strong>{accessText[mode]}</strong><small>{mode === "edit" ? "读取、搜索和修改项目文件" : mode === "full" ? "允许运行测试、编译和其他本地命令" : "在完整模式基础上允许显式管理员操作"}</small></button>; })}</div>

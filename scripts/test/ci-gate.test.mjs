@@ -15,6 +15,7 @@ test("the shared local and CI gate has stable unique stages", () => {
       "schema44",
       "frontend-test",
       "frontend-build",
+      "tsnet-test",
       "runtime-resources",
       "rust-test",
       "rust-clippy",

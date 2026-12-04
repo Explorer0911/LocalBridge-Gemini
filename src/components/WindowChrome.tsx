@@ -1,5 +1,6 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { MouseEvent, PropsWithChildren } from "react";
+import { APP_NAME } from "../appModel";
 
 export function WindowChrome({ children }: PropsWithChildren) {
   const startDrag = (event: MouseEvent<HTMLElement>) => {
@@ -37,7 +38,7 @@ export function WindowChrome({ children }: PropsWithChildren) {
               d="M12 1.5C12.9 7.1 16.9 11.1 22.5 12C16.9 12.9 12.9 16.9 12 22.5C11.1 16.9 7.1 12.9 1.5 12C7.1 11.1 11.1 7.1 12 1.5Z"
             />
           </svg>
-          Gemini Web Bridge
+          {APP_NAME}
         </span>
         <div className="window-controls" aria-label="窗口控制">
           <button

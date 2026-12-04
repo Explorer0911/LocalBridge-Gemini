@@ -27,5 +27,3 @@ pub use runtime::{
 pub use server::{
     CurrentTaskProjection, CurrentTaskWake, PolicyEnforcementError, PolicyEnforcementRuntime,
 };
-#[cfg(windows)]
-mod gemini;

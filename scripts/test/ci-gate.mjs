@@ -63,6 +63,12 @@ export const CI_STAGES = validateStages([
     args: ["run", "build"],
   },
   {
+    id: "tsnet-test",
+    label: "embedded Tailscale sidecar tests",
+    program: process.env.LOCALBRIDGE_GO_EXE || "go",
+    args: ["-C", "tools/tsnet-funnel", "test", "-mod=readonly", "./..."],
+  },
+  {
     id: "runtime-resources",
     label: "pinned runtime resources",
     ...node("scripts/prepare-lb018-resources.mjs"),

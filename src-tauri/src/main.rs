@@ -30,7 +30,7 @@ fn main() {
 
     let startup_mode = StartupMode::from_args(std::env::args_os());
     let single_instance = match SingleInstanceGuard::acquire()
-        .expect("LocalBridge single-instance initialization failed")
+        .expect("GeminiWebBridge single-instance initialization failed")
     {
         SingleInstanceAcquire::Primary(primary) => primary,
         SingleInstanceAcquire::Secondary => return,
@@ -56,7 +56,7 @@ fn main() {
         })
         .on_window_event(handle_main_window_event)
         .build(tauri::generate_context!())
-        .expect("LocalBridge 启动失败");
+        .expect("GeminiWebBridge 启动失败");
     app.run(keep_background_process_alive);
 }
 

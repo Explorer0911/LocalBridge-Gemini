@@ -636,8 +636,6 @@ impl PolicyEnforcementRuntime {
             .map_err(|_| PolicyEnforcementError::BindFailed)?
             .port();
         let thread_control_plane = control_plane.clone();
-        #[cfg(all(windows, not(test)))]
-        super::gemini::publish(&authenticator, port);
         let current_task = CurrentTaskProjection::new(control_plane.tasks(), wake);
         let thread_workspace = health_workspace.clone();
         let thread_policy_state = policy_state.clone();
@@ -897,8 +895,6 @@ fn serve(listener: TcpListener, context: ServeContext) -> AgentFacade<CodingTool
     let mut workers = Vec::<JoinHandle<()>>::new();
     let mut next_session_reap = Instant::now();
     let mut next_execution_observation = Instant::now();
-    #[cfg(all(windows, not(test)))]
-    let mut next_pair_refresh = Instant::now();
     loop {
         if shutdown.try_recv().is_ok() {
             stopping.store(true, Ordering::Release);
@@ -921,13 +917,6 @@ fn serve(listener: TcpListener, context: ServeContext) -> AgentFacade<CodingTool
             next_session_reap = Instant::now() + Duration::from_secs(30);
         }
         let observation_now = Instant::now();
-        #[cfg(all(windows, not(test)))]
-        if observation_now >= next_pair_refresh {
-            if let Ok(address) = listener.local_addr() {
-                super::gemini::publish(&authenticator, address.port());
-            }
-            next_pair_refresh = observation_now + Duration::from_secs(3);
-        }
         if !executions.running().is_empty()
             && next_execution_observation > observation_now + Duration::from_secs(1)
         {
@@ -1127,24 +1116,19 @@ fn handle_connection(mut stream: TcpStream, context: ConnectionContext<'_>) -> R
         Err(error) => return write_http_diagnostic_error(&mut stream, error),
     };
 
-    let header = request.header("authorization");
-    let prefix = if authenticator.authenticate(header) {
-        Some(String::from("lb-mcp-session-"))
-    } else {
-        #[cfg(windows)]
-        { super::gemini::session_prefix(authenticator, header) }
-        #[cfg(not(windows))]
-        { None }
-    };
-    let Some(prefix) = prefix else {
+    const SESSION_PREFIX: &str = "lb-mcp-session-";
+    if !authenticator.authenticate(request.header("authorization")) {
         return write_mcp_http_error(
             &mut stream,
             401,
             mcp_invalid("client_authentication_required"),
             None,
         );
-    };
-    if request.header("mcp-session-id").is_some_and(|id| !id.starts_with(&prefix)) {
+    }
+    if request
+        .header("mcp-session-id")
+        .is_some_and(|id| !id.starts_with(SESSION_PREFIX))
+    {
         return write_mcp_http_error(&mut stream, 404, mcp_unavailable("session_not_found"), None);
     }
 
@@ -1303,7 +1287,7 @@ fn handle_connection(mut stream: TcpStream, context: ConnectionContext<'_>) -> R
             );
         };
         let tool_catalog_signature = stable_tool_catalog_signature();
-        let session = McpSessionId::new(crate::security::random_prefixed_id(&prefix));
+        let session = McpSessionId::new(crate::security::random_prefixed_id(SESSION_PREFIX));
         match sessions.insert_bounded(
             SessionRecord::new(
                 session.clone(),
@@ -5356,40 +5340,6 @@ mod tests {
     };
 
     const SYNTHETIC_BEARER: &str = "LB009_PEP_INTERNAL_BEARER_SYNTHETIC_DO_NOT_LEAK";
-
-    #[test]
-    fn gemini_stdio_real_guard_reads_authorized_workspace() {
-        use crate::credentials::{CredentialStore, WindowsCredentialStore, SecretString};
-        let root = repo_root();
-        let workspace = temp_workspace();
-        let coding = CodingToolsRuntime::start(
-            CodingToolsRuntimeConfig::new(&root, &workspace, free_port(), CodingToolsPermissionMode::Trusted),
-            InternalBearer::new(SYNTHETIC_BEARER).unwrap(), Duration::from_secs(15),
-        ).unwrap();
-        let desired = DesiredStateOwner::default();
-        desired.replace(DesiredState {
-            permission: PermissionMode::Edit, workspace: Some(DesiredWorkspace::for_runtime_path(&workspace)),
-            services: ServiceIntent::Enabled, connection: None,
-        });
-        let source = PolicyStateSource::Simulated {
-            desired, workspace: workspace.clone(), connection: None, privileged: None,
-        };
-        let auth = ClientAuthenticator::generated().unwrap();
-        let guard = PolicyEnforcementRuntime::start_inner(coding, policy(&root), source, None, None, auth.clone()).unwrap();
-        let pid = std::process::id().to_string();
-        let store = |field| WindowsCredentialStore::for_credential_id(format!("test-{pid}-gemini-antigravity-{field}")).unwrap();
-        store("pair").save_runtime_api_key(&SecretString::new(crate::security::random_hex(32).unwrap()).unwrap()).unwrap();
-        super::super::gemini::publish(&auth, guard.port());
-        let result = std::process::Command::new(root.join("runtime/python/python.exe"))
-            .args(["-I", "-B"]).arg(root.join("tests/gemini_stdio_probe.py")).arg(&pid)
-            .output();
-        store("pair").delete_runtime_api_key().unwrap();
-        store("endpoint").delete_runtime_api_key().unwrap();
-        guard.stop().unwrap().stop().unwrap();
-        cleanup_test_directory(&workspace);
-        let output = result.unwrap();
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    }
 
     #[cfg(windows)]
     #[link(name = "ntdll")]

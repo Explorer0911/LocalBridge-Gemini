@@ -1,5 +1,8 @@
 //! Separate, opt-in Gemini Web file gateway with built-in tunnels and OAuth 2.1.
+mod context;
 pub(crate) mod gateway;
+mod loopback;
+mod tasks;
 pub(crate) mod oauth;
 pub(crate) mod tunnel;
 
@@ -26,13 +29,14 @@ use crate::{
 };
 
 use gateway::{
-    FileChangeRecord, Gateway, LIMIT, PUBLIC_PATH, PermissionLevel, PresetCommand, Preview,
+    FileChangeRecord, Gateway, LIMIT, PUBLIC_PATH, PermissionLevel, PresetCommand, Preview, RpcDispatch,
     validate_presets,
 };
 use oauth::{
     ApprovedClientSummary, BuiltinOAuth, PendingOAuthPreview, StaticClientCredentials, now_unix_ms,
 };
-use tunnel::{TunnelHandle, TunnelMode, TunnelSnapshot};
+use tunnel::{TailscaleEngine, TailscaleLaunch, TunnelHandle, TunnelMode, TunnelSnapshot};
+use crate::credentials::SecretString;
 
 const CONFIG_FILE_NAME: &str = "gemini-web-bridge.json";
 const OAUTH_STORE_FILE_NAME: &str = "gemini-web-oauth.json";
@@ -50,6 +54,8 @@ pub(crate) struct SavedWebBridgeConfig {
     #[serde(default = "default_true")]
     pub(crate) remember_folders: bool,
     pub(crate) tunnel_mode: TunnelMode,
+    pub(crate) tailscale_engine: TailscaleEngine,
+    pub(crate) tailscale_hostname: String,
     pub(crate) permission_level: PermissionLevel,
     pub(crate) allow_list_files: bool,
     pub(crate) wake_on_approval: bool,
@@ -57,8 +63,19 @@ pub(crate) struct SavedWebBridgeConfig {
     pub(crate) auto_start: bool,
     #[serde(default)]
     pub(crate) preferred_port: Option<u16>,
+    pub(crate) local_port: u16,
+    pub(crate) extension_origin: Option<String>,
     #[serde(default)]
     pub(crate) presets: Vec<PresetCommand>,
+}
+
+impl SavedWebBridgeConfig {
+    fn set_workspace(&mut self, folder: &str) {
+        self.folder = folder.trim().to_owned();
+        if self.remember_folders {
+            record_recent_folder(self, folder);
+        }
+    }
 }
 
 impl Default for SavedWebBridgeConfig {
@@ -68,11 +85,15 @@ impl Default for SavedWebBridgeConfig {
             recent_folders: Vec::new(),
             remember_folders: true,
             tunnel_mode: TunnelMode::Tailscale,
+            tailscale_engine: TailscaleEngine::Embedded,
+            tailscale_hostname: default_tailscale_hostname(),
             permission_level: PermissionLevel::AutoRead,
             allow_list_files: true,
             wake_on_approval: true,
             auto_start: false,
             preferred_port: None,
+            local_port: default_local_port(),
+            extension_origin: None,
             presets: Vec::new(),
         }
     }
@@ -85,6 +106,12 @@ pub(crate) struct StartConfig {
     #[serde(default)]
     tunnel_mode: TunnelMode,
     #[serde(default)]
+    tailscale_engine: TailscaleEngine,
+    #[serde(default = "default_tailscale_hostname")]
+    tailscale_hostname: String,
+    #[serde(default)]
+    tailscale_auth_key: Option<String>,
+    #[serde(default)]
     permission_level: PermissionLevel,
     #[serde(default = "default_true")]
     allow_list_files: bool,
@@ -94,7 +121,15 @@ pub(crate) struct StartConfig {
     remember_folders: bool,
     #[serde(default)]
     auto_start: bool,
+    #[serde(default = "default_local_port")]
+    local_port: u16,
+    #[serde(default)]
+    extension_origin: Option<String>,
 }
+
+fn default_tailscale_hostname() -> String { "gemini-bridge".to_owned() }
+
+fn default_local_port() -> u16 { 38450 }
 
 fn default_true() -> bool {
     true
@@ -107,11 +142,15 @@ impl StartConfig {
             recent_folders: Vec::new(),
             remember_folders: self.remember_folders,
             tunnel_mode: self.tunnel_mode,
+            tailscale_engine: self.tailscale_engine,
+            tailscale_hostname: self.tailscale_hostname.clone(),
             permission_level: self.permission_level,
             allow_list_files: self.allow_list_files,
             wake_on_approval: self.wake_on_approval,
             auto_start: self.auto_start,
             preferred_port: None,
+            local_port: self.local_port,
+            extension_origin: self.extension_origin.clone(),
             presets: Vec::new(),
         }
     }
@@ -120,11 +159,16 @@ impl StartConfig {
         Self {
             folder: saved.folder.clone(),
             tunnel_mode: saved.tunnel_mode,
+            tailscale_engine: saved.tailscale_engine,
+            tailscale_hostname: saved.tailscale_hostname.clone(),
+            tailscale_auth_key: None,
             permission_level: saved.permission_level,
             allow_list_files: saved.allow_list_files,
             wake_on_approval: saved.wake_on_approval,
             remember_folders: saved.remember_folders,
             auto_start: saved.auto_start,
+            local_port: saved.local_port,
+            extension_origin: saved.extension_origin.clone(),
         }
     }
 }
@@ -138,6 +182,8 @@ pub(crate) struct HttpReply {
     pub(crate) allow: Option<&'static str>,
     pub(crate) retry_after: Option<u64>,
     pub(crate) csp: Option<String>,
+    cors_origin: Option<String>,
+    private_network: bool,
     pub(crate) body: Option<Vec<u8>>,
 }
 
@@ -152,6 +198,8 @@ impl HttpReply {
             allow: None,
             retry_after: None,
             csp: None,
+            cors_origin: None,
+            private_network: false,
             body: None,
         }
     }
@@ -220,6 +268,12 @@ impl HttpReply {
         }
         if let Some(csp) = self.csp {
             write!(stream, "Content-Security-Policy: {csp}\r\n")?;
+        }
+        if let Some(origin) = self.cors_origin {
+            write!(stream, "Access-Control-Allow-Origin: {origin}\r\nVary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers, Access-Control-Request-Private-Network\r\nAccess-Control-Allow-Methods: POST, DELETE, GET, OPTIONS\r\nAccess-Control-Allow-Headers: {}\r\nAccess-Control-Expose-Headers: Mcp-Session-Id\r\n", loopback::HEADERS.join(", "))?;
+            if self.private_network {
+                write!(stream, "Access-Control-Allow-Private-Network: true\r\n")?;
+            }
         }
         stream.write_all(b"\r\n")?;
         stream.write_all(&body)
@@ -304,12 +358,18 @@ fn host_matches(req: &HttpRequest, port: u16, public_base: Option<&str>) -> Resu
 #[allow(clippy::too_many_arguments)]
 fn handle_request(
     req: HttpRequest,
+    gateway: &Mutex<Gateway>,
     auth: &BuiltinOAuth,
+    port: u16,
+    public_base: Option<&str>,
+    local: Option<&loopback::Access>,
     on_new_oauth: &dyn Fn(&str),
     on_new_ticket: &dyn Fn(&str),
     on_log: &dyn Fn(&str),
+    stopping: &AtomicBool,
 ) -> HttpReply {
-    let Ok(host_ok) = host_matches(&req, port, public_base) else {
+    let host_base = if local.is_some() { None } else { public_base };
+    let Ok(host_ok) = host_matches(&req, port, host_base) else {
         return HttpReply::empty("400 Bad Request");
     };
     if !host_ok {
@@ -319,6 +379,9 @@ fn handle_request(
     }
 
     let (path, query) = split_request_target(&req.path);
+    if let Some(local) = local {
+        return local.handle(&req, path, query, gateway, on_new_ticket, on_log, stopping);
+    }
     let fallback_base = format!("http://127.0.0.1:{port}");
     let effective_base = public_base.unwrap_or(&fallback_base);
 
@@ -367,10 +430,25 @@ fn handle_request(
         }
     };
 
-    gateway.lock().map_or_else(
-        |_| HttpReply::empty("503 Service Unavailable"),
-        |mut g| g.rpc(&req, &principal, on_new_ticket, on_log),
-    )
+    dispatch_rpc(&req, gateway, &principal, on_new_ticket, on_log, stopping)
+}
+
+fn dispatch_rpc(
+    req: &HttpRequest,
+    gateway: &Mutex<Gateway>,
+    principal: &str,
+    on_new_ticket: &dyn Fn(&str),
+    on_log: &dyn Fn(&str),
+    stopping: &AtomicBool,
+) -> HttpReply {
+    let dispatch = match gateway.lock() {
+        Ok(mut gateway) => gateway.rpc(req, principal, on_new_ticket, on_log),
+        Err(_) => return HttpReply::empty("503 Service Unavailable"),
+    };
+    match dispatch {
+        RpcDispatch::Reply(reply) => reply,
+        RpcDispatch::Command(command) => command.execute(stopping, on_log),
+    }
 }
 
 struct ConnGuard(Arc<AtomicUsize>);
@@ -385,6 +463,10 @@ struct Running {
     gateway: Arc<Mutex<Gateway>>,
     auth: Arc<BuiltinOAuth>,
     tunnel: Arc<TunnelHandle>,
+    tailscale_engine: TailscaleEngine,
+    local_access: Arc<loopback::Access>,
+    local_port: u16,
+    listener_worker: Option<thread::JoinHandle<()>>,
     logs: Arc<Mutex<VecDeque<LogEntry>>>,
     stop: Arc<AtomicBool>,
     port: u16,
@@ -398,12 +480,18 @@ struct Running {
 impl Drop for Running {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
+        if let Ok(gateway) = self.gateway.lock() {
+            gateway.stop_tasks();
+        }
+        if let Some(worker) = self.listener_worker.take() {
+            let _ = worker.join();
+        }
         self.tunnel.stop_now();
     }
 }
 
 #[derive(Default)]
-pub(crate) struct WebBridgeState(Mutex<Option<Running>>);
+pub(crate) struct WebBridgeState(Mutex<Option<Running>>, Arc<Mutex<VecDeque<LogEntry>>>);
 
 impl WebBridgeState {
     pub(crate) fn stop_sync(&self) {
@@ -425,13 +513,23 @@ pub(crate) struct Status {
     auto_start: bool,
     presets: Vec<PresetCommand>,
     tunnel: TunnelSnapshot,
+    tailscale_engine: TailscaleEngine,
     mcp_url: Option<String>,
+    local_mcp_url: Option<String>,
+    preset_tasks: Vec<Value>,
     #[serde(rename = "pendingOAuth")]
     pending_oauth: Vec<PendingOAuthPreview>,
     approved_clients: Vec<ApprovedClientSummary>,
     pending: Vec<Preview>,
     recent_changes: Vec<FileChangeRecord>,
     logs: Vec<LogEntry>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct StatusProjection {
+    bridge: Option<Status>,
+    idle_logs: Vec<LogEntry>,
 }
 
 fn config_file_path(app: &AppHandle) -> Result<PathBuf, String> {
@@ -448,21 +546,17 @@ fn load_saved_config(path: &Path) -> SavedWebBridgeConfig {
     serde_json::from_slice(&bytes).unwrap_or_default()
 }
 
-fn write_saved_config(path: &Path, config: &SavedWebBridgeConfig) {
-    let Some(parent) = path.parent() else {
-        return;
-    };
-    if fs::create_dir_all(parent).is_err() {
-        return;
-    }
-    let Ok(bytes) = serde_json::to_vec_pretty(config) else {
-        return;
-    };
+fn write_saved_config(path: &Path, config: &SavedWebBridgeConfig) -> Result<(), String> {
+    let error = |e: &dyn std::fmt::Display| format!("无法保存网页桥接设置：{e}");
+    let parent = path.parent().ok_or("无法定位网页桥接设置目录")?;
+    fs::create_dir_all(parent).map_err(|e| error(&e))?;
+    let bytes = serde_json::to_vec_pretty(config).map_err(|e| error(&e))?;
     let tmp = parent.join(format!("{CONFIG_FILE_NAME}.tmp.{}", std::process::id()));
-    if fs::write(&tmp, &bytes).is_ok() {
-        let _ = fs::rename(&tmp, path);
+    let result = fs::write(&tmp, &bytes).and_then(|()| fs::rename(&tmp, path));
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
     }
-    let _ = fs::remove_file(&tmp);
+    result.map_err(|e| error(&e))
 }
 
 fn record_recent_folder(saved: &mut SavedWebBridgeConfig, folder: &str) {
@@ -477,13 +571,11 @@ fn record_recent_folder(saved: &mut SavedWebBridgeConfig, folder: &str) {
     saved.recent_folders.truncate(MAX_RECENT_FOLDERS);
 }
 
-fn remove_recent_folder(saved: &mut SavedWebBridgeConfig, folder: &str) -> bool {
+fn remove_recent_folder(saved: &mut SavedWebBridgeConfig, folder: &str) {
     let normalized = folder.trim();
-    let before = saved.recent_folders.len();
     saved
         .recent_folders
         .retain(|item| !item.eq_ignore_ascii_case(normalized));
-    saved.recent_folders.len() != before
 }
 fn notify_ui(app: Option<&AppHandle>, wake_window: bool) {
     let Some(handle) = app else {
@@ -512,10 +604,10 @@ pub(crate) async fn gemini_web_choose_folder() -> Result<Option<String>, String>
 fn start_bridge_inner(
     app: &AppHandle,
     state: &WebBridgeState,
-    config: StartConfig,
+    mut config: StartConfig,
 ) -> Result<u16, String> {
     if crate::privilege::current_process_is_elevated().unwrap_or(true) {
-        return Err("请以普通 Windows 用户启动 Gemini Web Bridge".into());
+        return Err("请以普通 Windows 用户启动 GeminiWebBridge".into());
     }
     let mut running = state.0.lock().map_err(|_| "无法读取服务状态")?;
     if running
@@ -528,13 +620,14 @@ fn start_bridge_inner(
         return Err("请先停止现有网页桥接".into());
     }
 
+    let folder = config.folder.trim();
     let authority =
-        crate::workspace::WorkspaceResolver::active_workspace(Path::new(&config.folder))
+        crate::workspace::WorkspaceResolver::active_workspace(Path::new(folder))
             .map_err(|_| "请选择一个有效的本地测试项目目录")?;
     let workspace_root = authority
         .canonical_root()
         .map(Path::to_path_buf)
-        .unwrap_or_else(|| PathBuf::from(&config.folder));
+        .unwrap_or_else(|| PathBuf::from(folder));
     let fs = FilesystemService::from_authority(authority)
         .map_err(|_| "请选择一个有效的本地测试项目目录")?;
 
@@ -547,42 +640,59 @@ fn start_bridge_inner(
         app_data_dir.join(OAUTH_STORE_FILE_NAME),
     ));
 
-    let cfg_path = config_file_path(app).ok();
-    let prev_saved = cfg_path.as_deref().map(load_saved_config);
-    let preferred_port = prev_saved
-        .as_ref()
-        .and_then(|s| s.preferred_port)
-        .filter(|&p| p > 0);
-    let listener = preferred_port
-        .and_then(|p| TcpListener::bind((Ipv4Addr::LOCALHOST, p)).ok())
-        .or_else(|| TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).ok())
-        .ok_or("无法绑定本机端口")?;
-    let port = listener
-        .local_addr()
-        .map_err(|_| "无法读取本机端口")?
-        .port();
-    listener
-        .set_nonblocking(true)
-        .map_err(|_| "无法初始化监听")?;
-
-    let (recent_folders, initial_presets) = if let Some(path) = cfg_path.as_deref() {
-        let mut saved = config.to_saved();
-        if let Some(prev) = prev_saved {
-            saved.recent_folders = prev.recent_folders;
-            saved.presets = validate_presets(prev.presets).unwrap_or_default();
+    let cfg_path = app_data_dir.join(CONFIG_FILE_NAME);
+    let prev_saved = load_saved_config(&cfg_path);
+    let launch = match (config.tunnel_mode, config.tailscale_engine) {
+        (TunnelMode::Local, _) => TailscaleLaunch::Local,
+        (TunnelMode::Tailscale, TailscaleEngine::System) => TailscaleLaunch::System,
+        (TunnelMode::Tailscale, TailscaleEngine::Embedded) => {
+            config.tailscale_hostname = tunnel::validate_hostname(&config.tailscale_hostname)?;
+            let auth_key = config.tailscale_auth_key.take()
+                .map(|value| value.trim().to_owned()).filter(|value| !value.is_empty())
+                .map(|value| {
+                    if value.len() > 512 || value.chars().any(char::is_whitespace) {
+                        return Err("Tailscale Auth Key 格式无效");
+                    }
+                    SecretString::new(value).map_err(|_| "Tailscale Auth Key 格式无效")
+                }).transpose()?;
+            TailscaleLaunch::Embedded {
+                state_dir: tailscale_state_path(app)?,
+                hostname: config.tailscale_hostname.clone(),
+                auth_key,
+            }
         }
-        saved.preferred_port = Some(port);
-        saved.folder = config.folder.trim().to_owned();
-        if config.remember_folders {
-            record_recent_folder(&mut saved, &config.folder);
-        }
-        write_saved_config(path, &saved);
-        (saved.recent_folders, saved.presets)
-    } else if config.remember_folders {
-        (vec![config.folder.clone()], Vec::new())
-    } else {
-        (Vec::new(), Vec::new())
     };
+    // Keep the browser credential endpoint on its own loopback listener.
+    // The Funnel target never receives loopback authentication or CORS handling.
+    config.extension_origin =
+        loopback::validate_extension_origin(config.extension_origin.as_deref())?;
+    let local_access = Arc::new(loopback::Access::load(config.extension_origin.clone())?);
+    let local_listener = TcpListener::bind((Ipv4Addr::LOCALHOST, config.local_port))
+        .map_err(|_| format!("本机端口 {} 无法绑定，请选择其他端口", config.local_port))?;
+    let local_port = local_listener.local_addr().map_err(|_| "无法读取本机端口")?.port();
+    local_listener.set_nonblocking(true).map_err(|_| "无法初始化本机监听")?;
+    let mut listeners = vec![(local_listener, local_port, Some(Arc::clone(&local_access)))];
+    let port = if config.tunnel_mode == TunnelMode::Local {
+        local_port
+    } else {
+        let public_listener = prev_saved.preferred_port
+            .filter(|&p| p > 0 && p != local_port)
+            .and_then(|p| TcpListener::bind((Ipv4Addr::LOCALHOST, p)).ok())
+            .or_else(|| TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).ok())
+            .ok_or("无法绑定 Web 桥接端口")?;
+        let public_port = public_listener.local_addr().map_err(|_| "无法读取 Web 桥接端口")?.port();
+        public_listener.set_nonblocking(true).map_err(|_| "无法初始化 Web 桥接监听")?;
+        listeners.push((public_listener, public_port, None));
+        public_port
+    };
+
+    let mut saved = config.to_saved();
+    saved.recent_folders = prev_saved.recent_folders;
+    saved.presets = validate_presets(prev_saved.presets).unwrap_or_default();
+    saved.preferred_port = if config.tunnel_mode == TunnelMode::Local { prev_saved.preferred_port } else { Some(port) };
+    saved.set_workspace(folder);
+    write_saved_config(&cfg_path, &saved)?;
+    let (recent_folders, initial_presets) = (saved.recent_folders, saved.presets);
 
     let logs = Arc::new(Mutex::new(VecDeque::with_capacity(MAX_LOG_ENTRIES)));
     push_log(
@@ -596,7 +706,7 @@ fn start_bridge_inner(
         push_log(&tunnel_logs, msg);
         notify_ui(Some(&tunnel_app), false);
     });
-    let tunnel = TunnelHandle::start(config.tunnel_mode, port, tunnel_notify);
+    let tunnel = TunnelHandle::start(launch, port, tunnel_notify);
 
     let mut gw = Gateway::with_session_store(
         fs,
@@ -618,10 +728,12 @@ fn start_bridge_inner(
     let wake_on_approval = config.wake_on_approval;
     let worker_app = app.clone();
 
-    thread::Builder::new()
+    let listener_worker = thread::Builder::new()
         .name("gemini-web-mcp".into())
         .spawn(move || {
             while !worker_stop.load(Ordering::Acquire) {
+                for (listener, listener_port, local) in &listeners {
+                let port = *listener_port;
                 match listener.accept() {
                     Ok((mut stream, _)) => {
                         if active_conns.load(Ordering::Acquire) >= MAX_CONCURRENT_CONNS {
@@ -641,6 +753,7 @@ fn start_bridge_inner(
                         let gw = Arc::clone(&worker_gateway);
                         let au = Arc::clone(&worker_auth);
                         let tun = Arc::clone(&worker_tunnel);
+                        let local = local.clone();
                         let lg = Arc::clone(&worker_logs);
                         let st = Arc::clone(&worker_stop);
                         let ap = worker_app.clone();
@@ -658,9 +771,11 @@ fn start_bridge_inner(
                                         &au,
                                         port,
                                         public_base.as_deref(),
+                                        local.as_deref(),
                                         &on_new,
                                         &on_new,
                                         &on_log,
+                                        &st,
                                     ),
                                     _ => HttpReply::empty("400 Bad Request"),
                                 };
@@ -673,11 +788,18 @@ fn start_bridge_inner(
                             // ConnGuard drops here if thread spawn fails.
                         }
                     }
-                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                        thread::sleep(Duration::from_millis(20))
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+
+                    Err(error) => {
+                        worker_stop.store(true, Ordering::Release);
+                        push_log(&worker_logs, &format!("本地桥接监听已停止：{error}"));
+                        notify_ui(Some(&worker_app), false);
+                        break;
                     }
-                    Err(_) => break,
                 }
+                if worker_stop.load(Ordering::Acquire) { break; }
+                }
+                thread::sleep(Duration::from_millis(20));
             }
             worker_stop.store(true, Ordering::Release);
         })
@@ -687,10 +809,14 @@ fn start_bridge_inner(
         gateway,
         auth,
         tunnel,
+        tailscale_engine: config.tailscale_engine,
+        local_access,
+        local_port,
+        listener_worker: Some(listener_worker),
         logs,
         stop,
         port,
-        folder: config.folder,
+        folder: folder.to_owned(),
         recent_folders,
         remember_folders: config.remember_folders,
         allow_list_files: config.allow_list_files,
@@ -705,13 +831,22 @@ pub(crate) fn auto_start_if_configured(app: &AppHandle) {
         return;
     };
     let saved = load_saved_config(&cfg_path);
-    if !saved.auto_start || saved.folder.trim().is_empty() {
+    if !saved.auto_start {
         return;
     }
     let Some(state) = app.try_state::<WebBridgeState>() else {
         return;
     };
-    let _ = start_bridge_inner(app, &state, StartConfig::from_saved(&saved));
+    push_log(&state.1, "正在自动启动上次运行的桥接模式");
+    let result = if saved.folder.trim().is_empty() {
+        Err("未配置工作目录".to_owned())
+    } else {
+        start_bridge_inner(app, &state, StartConfig::from_saved(&saved))
+    };
+    if let Err(error) = result {
+        push_log(&state.1, &format!("自动启动失败：{error}"));
+        notify_ui(Some(app), false);
+    }
 }
 
 #[tauri::command]
@@ -723,19 +858,186 @@ pub(crate) fn gemini_web_start(
     start_bridge_inner(&app, &state, config)
 }
 
+fn tailscale_state_path(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path().app_local_data_dir().map(|dir| dir.join(tunnel::NODE_STATE_DIRECTORY))
+        .map_err(|_| "无法定位内置 Tailscale 状态目录".to_owned())
+}
+
 #[tauri::command]
-pub(crate) fn gemini_web_stop(state: State<'_, WebBridgeState>) -> Result<(), String> {
-    state.0.lock().map_err(|_| "无法读取服务状态")?.take();
+pub(crate) fn gemini_web_open_url(state: State<'_, WebBridgeState>, url: String) -> Result<(), String> {
+    use std::{os::windows::ffi::OsStrExt, ptr::null};
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    if !tunnel::is_login_url(&url) {
+        return Err("只允许打开 Tailscale 登录地址".into());
+    }
+    let running = state.0.lock().map_err(|_| "无法读取服务状态")?;
+    let active = running.as_ref().filter(|r| !r.stop.load(Ordering::Acquire))
+        .and_then(|r| r.tunnel.snapshot().auth_url);
+    if active.as_deref() != Some(url.as_str()) {
+        return Err("Tailscale 登录地址已失效，请查看当前连接状态".into());
+    }
+    drop(running);
+    let wide: Vec<u16> = std::ffi::OsStr::new(&url).encode_wide().chain(Some(0)).collect();
+    let status = unsafe { ShellExecuteW(std::ptr::null_mut(), null(), wide.as_ptr(), null(), null(), 1) };
+    if status as isize <= 32 {
+        return Err("无法打开系统浏览器".into());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) fn gemini_web_tailscale_reset(
+    app: AppHandle,
+    state: State<'_, WebBridgeState>,
+) -> Result<bool, String> {
+    let running = state.0.lock().map_err(|_| "无法读取服务状态")?;
+    if running.is_some() {
+        return Err("请先停止网页桥接再重置 Tailscale 登录".into());
+    }
+    let path = tailscale_state_path(&app)?;
+    if !tunnel::validate_state_directory(&path)? {
+        return Ok(false);
+    }
+    let parent = path.parent().ok_or("无法定位 Tailscale 状态目录")?;
+    let canonical_parent = parent.canonicalize().map_err(|_| "无法定位 Tailscale 状态目录")?;
+    if path.canonicalize().ok().as_deref().and_then(Path::parent) != Some(canonical_parent.as_path()) {
+        return Err("Tailscale 状态目录超出应用目录".into());
+    }
+    let retired = canonical_parent.join(crate::security::random_prefixed_id("tsnet-reset-"));
+    fs::rename(&path, &retired).map_err(|error| format!("无法重置 Tailscale 登录：{error}"))?;
+    fs::remove_dir_all(&retired).map_err(|error| format!("旧节点身份已停用，但移除旧状态失败：{error}"))?;
+    Ok(true)
+}
+
+#[tauri::command]
+pub(crate) async fn gemini_web_stop(app: AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<WebBridgeState>();
+        state.0.lock().map_err(|_| "无法读取服务状态".to_owned())?.take();
+        Ok(())
+    })
+    .await.map_err(|_| "停止网页桥接任务未完成".to_owned())?
+}
+
+fn context_workspace(state: &WebBridgeState, folder: &str) -> Result<context::Workspace, String> {
+    let running = state.0.lock().map_err(|_| "无法读取服务状态")?;
+    if let Some(r) = running.as_ref().filter(|r| !r.stop.load(Ordering::Acquire)) {
+        let gateway = r.gateway.lock().map_err(|_| "无法读取工作目录")?;
+        if !r.folder.eq_ignore_ascii_case(folder.trim()) {
+            return Err("工作目录已切换，请重新选择导出范围".into());
+        }
+        let mut workspace = gateway.context_workspace().ok_or("无法读取工作目录")?;
+        workspace.bridge_stopped = Some(Arc::clone(&r.stop));
+        return Ok(workspace);
+    }
+    drop(running);
+    if folder.trim().is_empty() {
+        return Err("请先选择工作目录".into());
+    }
+    let authority = crate::workspace::WorkspaceResolver::active_workspace(Path::new(folder.trim()))
+        .map_err(|_| "请选择一个有效的本地工作目录")?;
+    let root = authority.canonical_root().map(Path::to_path_buf).ok_or("无法读取工作目录")?;
+    let fs = FilesystemService::from_authority(authority).map_err(|_| "无法读取工作目录")?;
+    Ok(context::Workspace {
+        fs,
+        root,
+        preset_names: Vec::new(),
+        cancelled: Arc::new(AtomicBool::new(false)),
+        bridge_stopped: None,
+    })
+}
+
+#[tauri::command]
+pub(crate) async fn gemini_web_context_bundle(
+    app: AppHandle,
+    state: State<'_, WebBridgeState>,
+    folder: String,
+    options: context::Options,
+) -> Result<context::Bundle, String> {
+    let mut workspace = context_workspace(&state, &folder)?;
+    if workspace.preset_names.is_empty() {
+        let saved = load_saved_config(&config_file_path(&app)?);
+        workspace.preset_names = saved.presets.into_iter().map(|preset| preset.name).collect();
+    }
+    tauri::async_runtime::spawn_blocking(move || workspace.bundle(options))
+        .await.map_err(|_| "打包任务未完成".to_owned())?
+}
+
+#[tauri::command]
+pub(crate) async fn gemini_web_context_summary(
+    app: AppHandle,
+    state: State<'_, WebBridgeState>,
+    folder: String,
+) -> Result<String, String> {
+    let mut workspace = context_workspace(&state, &folder)?;
+    if workspace.preset_names.is_empty() {
+        let saved = load_saved_config(&config_file_path(&app)?);
+        workspace.preset_names = saved.presets.into_iter().map(|preset| preset.name).collect();
+    }
+    tauri::async_runtime::spawn_blocking(move || workspace.summary())
+        .await.map_err(|_| "无法读取工作区速览".to_owned())
+}
+
+#[tauri::command]
+pub(crate) async fn gemini_web_context_save(app: AppHandle, markdown: String) -> Result<bool, String> {
+    let owner = app.get_webview_window(crate::tray::MAIN_WINDOW_LABEL)
+        .and_then(|window| window.hwnd().ok()).map_or(0, |hwnd| hwnd.0 as usize);
+    tauri::async_runtime::spawn_blocking(move || context::save_markdown(&markdown, owner))
+        .await.map_err(|_| "保存任务未完成".to_owned())?
+}
+
+#[tauri::command]
+pub(crate) fn gemini_web_loopback_connection(
+    state: State<'_, WebBridgeState>,
+) -> Result<loopback::Connection, String> {
+    let running = state.0.lock().map_err(|_| "无法读取服务状态")?;
+    let r = running.as_ref().filter(|r| !r.stop.load(Ordering::Acquire))
+        .ok_or("网页桥接未启动")?;
+    Ok(r.local_access.connection(r.local_port))
+}
+
+#[tauri::command]
+pub(crate) fn gemini_web_cancel_preset_task(
+    app: AppHandle, state: State<'_, WebBridgeState>, task_id: String,
+) -> Result<(), String> {
+    let running = state.0.lock().map_err(|_| "无法读取服务状态")?;
+    let r = running.as_ref().filter(|r| !r.stop.load(Ordering::Acquire)).ok_or("桥接未运行")?;
+    r.gateway.lock().map_err(|_| "无法读取任务状态")?.preset_tasks.cancel_local(&task_id)?;
+    drop(running);
+    notify_ui(Some(&app), false);
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) fn gemini_web_clear_logs(
+    app: AppHandle,
+    state: State<'_, WebBridgeState>,
+) -> Result<(), String> {
+    let running = state.0.lock().map_err(|_| "无法读取服务状态")?;
+    state.1.lock().map_err(|_| "无法清空诊断日志")?.clear();
+    if let Some(r) = running.as_ref() {
+        r.logs.lock().map_err(|_| "无法清空诊断日志")?.clear();
+    }
+    drop(running);
+    notify_ui(Some(&app), false);
     Ok(())
 }
 
 #[tauri::command]
 pub(crate) fn gemini_web_status(
     state: State<'_, WebBridgeState>,
-) -> Result<Option<Status>, String> {
+) -> Result<StatusProjection, String> {
     let running = state.0.lock().map_err(|_| "无法读取服务状态")?;
+    let mut logs: Vec<_> = state.1.lock().map_err(|_| "无法读取诊断日志")?.iter().cloned().collect();
+    if let Some(r) = running.as_ref() {
+        logs.extend(r.logs.lock().map_err(|_| "无法读取诊断日志")?.iter().cloned());
+        logs.sort_by_key(|log| log.ts_ms);
+    }
     let Some(r) = running.as_ref().filter(|r| !r.stop.load(Ordering::Acquire)) else {
-        return Ok(None);
+        return Ok(StatusProjection {
+            bridge: None,
+            idle_logs: logs,
+        });
     };
     let mut gateway = r.gateway.lock().map_err(|_| "无法读取审批状态")?;
     gateway.expire();
@@ -751,15 +1053,10 @@ pub(crate) fn gemini_web_status(
         None
     };
     let (pending_oauth, approved_clients) = r.auth.snapshot();
-    let logs = r
-        .logs
-        .lock()
-        .map(|l| l.iter().cloned().collect())
-        .unwrap_or_default();
     let permission_level = gateway.permission;
     let presets = gateway.presets.clone();
     let recent_changes = gateway.changes.iter().cloned().collect();
-    Ok(Some(Status {
+    let bridge = Status {
         port: r.port,
         folder: r.folder.clone(),
         recent_folders: r.recent_folders.clone(),
@@ -769,7 +1066,10 @@ pub(crate) fn gemini_web_status(
         auto_start: r.auto_start,
         presets,
         tunnel,
+        tailscale_engine: r.tailscale_engine,
         mcp_url,
+        local_mcp_url: Some(format!("http://127.0.0.1:{}{PUBLIC_PATH}", r.local_port)),
+        preset_tasks: gateway.preset_tasks.summaries(),
         pending_oauth,
         approved_clients,
         pending: gateway
@@ -780,7 +1080,8 @@ pub(crate) fn gemini_web_status(
             .collect(),
         recent_changes,
         logs,
-    }))
+    };
+    Ok(StatusProjection { bridge: Some(bridge), idle_logs: Vec::new() })
 }
 
 #[tauri::command]
@@ -796,12 +1097,11 @@ pub(crate) fn gemini_web_set_permission(
         .ok_or("网页桥接未启动")?;
     {
         let mut gateway = r.gateway.lock().map_err(|_| "无法读取网关状态")?;
-        gateway.set_permission(permission_level);
-    }
-    if let Ok(cfg_path) = config_file_path(&app) {
+        let cfg_path = config_file_path(&app)?;
         let mut saved = load_saved_config(&cfg_path);
         saved.permission_level = permission_level;
-        write_saved_config(&cfg_path, &saved);
+        write_saved_config(&cfg_path, &saved)?;
+        gateway.set_permission(permission_level);
     }
     let label = match permission_level {
         PermissionLevel::Approval => "审批模式（读写均需确认）",
@@ -839,28 +1139,18 @@ pub(crate) fn gemini_web_set_folder(
         .ok_or("网页桥接未启动")?;
 
     let changed = !r.folder.eq_ignore_ascii_case(&trimmed);
-    if changed {
+    {
         let mut gateway = r.gateway.lock().map_err(|_| "无法读取网关状态")?;
-        gateway.set_workspace(fs);
-        gateway.set_workspace_root(workspace_root);
-        r.folder = trimmed.clone();
-    }
-
-    if r.remember_folders {
-        r.recent_folders
-            .retain(|item| !item.eq_ignore_ascii_case(&trimmed));
-        r.recent_folders.insert(0, trimmed.clone());
-        r.recent_folders.truncate(MAX_RECENT_FOLDERS);
-    }
-
-    if let Ok(cfg_path) = config_file_path(&app) {
+        let cfg_path = config_file_path(&app)?;
         let mut saved = load_saved_config(&cfg_path);
-        saved.folder = trimmed.clone();
-        if r.remember_folders {
-            record_recent_folder(&mut saved, &trimmed);
-            r.recent_folders = saved.recent_folders.clone();
+        saved.set_workspace(&trimmed);
+        write_saved_config(&cfg_path, &saved)?;
+        r.recent_folders = saved.recent_folders;
+        if changed {
+            gateway.set_workspace(fs);
+            gateway.set_workspace_root(workspace_root);
         }
-        write_saved_config(&cfg_path, &saved);
+        r.folder = trimmed.clone();
     }
 
     if changed {
@@ -890,19 +1180,15 @@ pub(crate) fn gemini_web_save_folder(
     let _ = crate::workspace::WorkspaceResolver::active_workspace(Path::new(&trimmed))
         .map_err(|_| "请选择一个有效的本地工作目录")?;
 
-    let saved_list = if let Ok(cfg_path) = config_file_path(&app) {
-        let mut saved = load_saved_config(&cfg_path);
-        record_recent_folder(&mut saved, &trimmed);
-        write_saved_config(&cfg_path, &saved);
-        saved.recent_folders
-    } else {
-        vec![trimmed.clone()]
-    };
-
-    if let Ok(mut running) = state.0.lock()
-        && let Some(r) = running
-            .as_mut()
-            .filter(|r| !r.stop.load(Ordering::Acquire))
+    let mut running = state.0.lock().map_err(|_| "无法读取服务状态")?;
+    let cfg_path = config_file_path(&app)?;
+    let mut saved = load_saved_config(&cfg_path);
+    record_recent_folder(&mut saved, &trimmed);
+    write_saved_config(&cfg_path, &saved)?;
+    let saved_list = saved.recent_folders;
+    if let Some(r) = running
+        .as_mut()
+        .filter(|r| !r.stop.load(Ordering::Acquire))
     {
         r.recent_folders = saved_list.clone();
         push_log(&r.logs, &format!("已记住工作目录: {trimmed}"));
@@ -918,19 +1204,15 @@ pub(crate) fn gemini_web_remove_saved_folder(
     folder: String,
 ) -> Result<Vec<String>, String> {
     let trimmed = folder.trim().to_owned();
-    let saved_list = if let Ok(cfg_path) = config_file_path(&app) {
-        let mut saved = load_saved_config(&cfg_path);
-        remove_recent_folder(&mut saved, &trimmed);
-        write_saved_config(&cfg_path, &saved);
-        saved.recent_folders
-    } else {
-        Vec::new()
-    };
-
-    if let Ok(mut running) = state.0.lock()
-        && let Some(r) = running
-            .as_mut()
-            .filter(|r| !r.stop.load(Ordering::Acquire))
+    let mut running = state.0.lock().map_err(|_| "无法读取服务状态")?;
+    let cfg_path = config_file_path(&app)?;
+    let mut saved = load_saved_config(&cfg_path);
+    remove_recent_folder(&mut saved, &trimmed);
+    write_saved_config(&cfg_path, &saved)?;
+    let saved_list = saved.recent_folders;
+    if let Some(r) = running
+        .as_mut()
+        .filter(|r| !r.stop.load(Ordering::Acquire))
     {
         r.recent_folders = saved_list.clone();
         push_log(&r.logs, &format!("已移除记忆的工作目录: {trimmed}"));
@@ -945,15 +1227,14 @@ pub(crate) fn gemini_web_set_remember_folders(
     state: State<'_, WebBridgeState>,
     enabled: bool,
 ) -> Result<String, String> {
-    if let Ok(cfg_path) = config_file_path(&app) {
-        let mut saved = load_saved_config(&cfg_path);
-        saved.remember_folders = enabled;
-        write_saved_config(&cfg_path, &saved);
-    }
-    if let Ok(mut running) = state.0.lock()
-        && let Some(r) = running
-            .as_mut()
-            .filter(|r| !r.stop.load(Ordering::Acquire))
+    let mut running = state.0.lock().map_err(|_| "无法读取服务状态")?;
+    let cfg_path = config_file_path(&app)?;
+    let mut saved = load_saved_config(&cfg_path);
+    saved.remember_folders = enabled;
+    write_saved_config(&cfg_path, &saved)?;
+    if let Some(r) = running
+        .as_mut()
+        .filter(|r| !r.stop.load(Ordering::Acquire))
     {
         r.remember_folders = enabled;
         push_log(
@@ -978,15 +1259,14 @@ pub(crate) fn gemini_web_set_auto_start(
     state: State<'_, WebBridgeState>,
     enabled: bool,
 ) -> Result<String, String> {
-    if let Ok(cfg_path) = config_file_path(&app) {
-        let mut saved = load_saved_config(&cfg_path);
-        saved.auto_start = enabled;
-        write_saved_config(&cfg_path, &saved);
-    }
-    if let Ok(mut running) = state.0.lock()
-        && let Some(r) = running
-            .as_mut()
-            .filter(|r| !r.stop.load(Ordering::Acquire))
+    let mut running = state.0.lock().map_err(|_| "无法读取服务状态")?;
+    let cfg_path = config_file_path(&app)?;
+    let mut saved = load_saved_config(&cfg_path);
+    saved.auto_start = enabled;
+    write_saved_config(&cfg_path, &saved)?;
+    if let Some(r) = running
+        .as_mut()
+        .filter(|r| !r.stop.load(Ordering::Acquire))
     {
         r.auto_start = enabled;
         push_log(
@@ -1013,16 +1293,15 @@ pub(crate) fn gemini_web_set_presets(
     presets: Vec<PresetCommand>,
 ) -> Result<String, String> {
     let cleaned = validate_presets(presets)?;
-    if let Ok(cfg_path) = config_file_path(&app) {
-        let mut saved = load_saved_config(&cfg_path);
-        saved.presets = cleaned.clone();
-        write_saved_config(&cfg_path, &saved);
-    }
+    let running = state.0.lock().map_err(|_| "无法读取服务状态")?;
+    let cfg_path = config_file_path(&app)?;
+    let mut saved = load_saved_config(&cfg_path);
+    saved.presets = cleaned.clone();
+    write_saved_config(&cfg_path, &saved)?;
     let count = cleaned.len();
-    if let Ok(running) = state.0.lock()
-        && let Some(r) = running
-            .as_ref()
-            .filter(|r| !r.stop.load(Ordering::Acquire))
+    if let Some(r) = running
+        .as_ref()
+        .filter(|r| !r.stop.load(Ordering::Acquire))
     {
         if let Ok(mut gateway) = r.gateway.lock() {
             gateway.set_presets(cleaned);
@@ -1131,10 +1410,19 @@ pub(crate) fn gemini_web_oauth_revoke(
         .as_ref()
         .filter(|r| !r.stop.load(Ordering::Acquire))
         .ok_or("网页桥接未启动")?;
+    let revoked_ids: Vec<String> = match client_id.as_ref() {
+        Some(id) if !id.is_empty() => vec![id.clone()],
+        _ => r.auth.snapshot().1.into_iter().map(|client| client.id).collect(),
+    };
     let msg = match client_id {
         Some(id) if !id.is_empty() => r.auth.revoke_client(&id)?,
         _ => r.auth.revoke_all()?,
     };
+    if let Ok(gateway) = r.gateway.lock() {
+        for id in revoked_ids {
+            gateway.preset_tasks.cancel_owner(&oauth::sha256_hex(&format!("builtin\n{id}")));
+        }
+    }
     push_log(&r.logs, &msg);
     notify_ui(Some(&app), false);
     Ok(msg)
@@ -1181,32 +1469,33 @@ mod tests {
         (temp, root)
     }
 
-    fn external_oauth() -> ExternalOAuth {
-        ExternalOAuth::new(
-            "https://bridge.example/mcp",
-            "https://login.example",
-            "https://login.example/check",
-            "test",
-            "test",
-            "owner",
-        )
-        .unwrap()
-    }
-
     fn send_http(
         addr: std::net::SocketAddr,
         raw_request: &str,
         gateway: &Mutex<Gateway>,
-        auth: &AuthProvider,
+        auth: &BuiltinOAuth,
         public_base: Option<&str>,
+    ) -> (String, String) {
+        let _ = addr;
+        send_http_with_control(raw_request, gateway, auth, public_base, None, &|_| {}, &AtomicBool::new(false))
+    }
+
+    fn send_http_with_control(
+        raw_request: &str,
+        gateway: &Mutex<Gateway>,
+        auth: &BuiltinOAuth,
+        public_base: Option<&str>,
+        local: Option<&loopback::Access>,
+        on_log: &dyn Fn(&str),
+        stopping: &AtomicBool,
     ) -> (String, String) {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let actual_addr = listener.local_addr().unwrap();
-        let _ = addr;
         let mut client = TcpStream::connect(actual_addr).unwrap();
         client
             .set_read_timeout(Some(Duration::from_secs(3)))
             .unwrap();
+        let raw_request = raw_request.replace("Host: loopback.test\r\n", &format!("Host: {actual_addr}\r\n"));
         client.write_all(raw_request.as_bytes()).unwrap();
         let (mut peer, _) = listener.accept().unwrap();
         peer.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
@@ -1218,9 +1507,11 @@ mod tests {
             auth,
             actual_addr.port(),
             public_base,
+            local,
             &noop,
             &noop,
-            &noop,
+            on_log,
+            stopping,
         );
         reply.send(&mut peer).unwrap();
         drop(peer);
@@ -1231,24 +1522,135 @@ mod tests {
     }
 
     #[test]
-    fn rejects_inactive_wrong_identity_wrong_scope_audience_and_expired_tokens() {
-        let auth = external_oauth();
-        let good = json!({"active":true,"iss":"https://login.example","sub":"owner","exp":10,
-            "aud":["https://bridge.example/mcp"],"scope":"gemini.files"});
-        assert!(auth.claims_valid(&good, 9));
-        assert!(!auth.claims_valid(&good, 10));
-        for (field, invalid) in [
-            ("active", json!(false)),
-            ("iss", json!("https://other.example")),
-            ("sub", json!("other")),
-            ("aud", json!("other")),
-            ("scope", json!("gemini.files.admin")),
-            ("nbf", json!(10)),
-        ] {
-            let mut claims = good.clone();
-            claims[field] = invalid;
-            assert!(!auth.claims_valid(&claims, 9), "did not reject {field}");
-        }
+    fn loopback_preflight_requires_exact_origin_and_mcp_requests_require_a_token() {
+        let (_temp, root) = temp_workspace();
+        let file = root.join("demo.rs");
+        let original = "pub fn demo() {}\n";
+        fs::write(&file, original).unwrap();
+        let gateway = Mutex::new(Gateway::new(
+            FilesystemService::active_workspace(&root).unwrap(),
+            PermissionLevel::AutoRead,
+            true,
+        ));
+        let auth = BuiltinOAuth::new();
+        let origin = "chrome-extension://abcdefghijklmnopabcdefghijklmnop";
+        let local = loopback::Access::for_test("local-test-token", origin);
+        let stopping = AtomicBool::new(false);
+        let logs = Mutex::new(Vec::new());
+        let log = |message: &str| logs.lock().unwrap().push(message.to_owned());
+        let send = |req: &str, local| {
+            send_http_with_control(req, &gateway, &auth, None, local, &log, &stopping)
+        };
+        let preflight = |origin: &str| {
+            format!(
+                "OPTIONS /mcp HTTP/1.1\r\nHost: loopback.test\r\nOrigin: {origin}\r\nAccess-Control-Request-Method: POST\r\nAccess-Control-Request-Headers: authorization, content-type, mcp-session-id, Last-Event-ID, cache-control\r\nAccess-Control-Request-Private-Network: true\r\n\r\n"
+            )
+        };
+        let (head, _) = send(&preflight(origin), Some(&local));
+        assert!(head.starts_with("HTTP/1.1 204"));
+        assert!(head.contains(&format!("Access-Control-Allow-Origin: {origin}")));
+        assert!(head.contains("Access-Control-Expose-Headers: Mcp-Session-Id"));
+        assert!(head.contains("Access-Control-Allow-Private-Network: true"));
+        assert!(head.contains("last-event-id, cache-control"));
+        let rejected = preflight(origin).replace("Last-Event-ID", "x-unsupported");
+        let (head, _) = send(&rejected, Some(&local));
+        assert!(head.starts_with("HTTP/1.1 403"));
+        assert!(logs.lock().unwrap().iter().any(|entry| {
+            entry.contains("CORS 预检拒绝") && entry.contains("x-unsupported")
+        }));
+        let (head, _) = send(
+            &preflight("chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
+            Some(&local),
+        );
+        assert!(head.starts_with("HTTP/1.1 403"));
+        assert!(logs.lock().unwrap().iter().any(|entry| {
+            entry.contains("CORS 拒绝")
+                && entry.contains("chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+        }));
+        let (head, _) = send(&preflight(origin), None);
+        assert!(head.starts_with("HTTP/1.1 403"));
+        assert!(!head.contains("Access-Control-Allow-Origin"));
+
+        let post = |path: &str, bearer: &str, body: Value| {
+            let body = body.to_string();
+            format!(
+                "POST {path} HTTP/1.1\r\nHost: loopback.test\r\nOrigin: https://aistudio.google.com\r\n{bearer}Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len(),
+            )
+        };
+        let init = json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}});
+        let (head, _) = send(&post("/mcp", "", init.clone()), Some(&local));
+        assert!(head.starts_with("HTTP/1.1 401"));
+        let (head, _) = send(&post("/mcp/local-test-token", "", init), Some(&local));
+        assert!(head.starts_with("HTTP/1.1 200"));
+        let session = head
+            .lines()
+            .find_map(|line| line.strip_prefix("Mcp-Session-Id: "))
+            .unwrap();
+        let headers =
+            format!("Authorization: Bearer local-test-token\r\nMcp-Session-Id: {session}\r\n");
+        let (head, body) = send(
+            &post(
+                "/mcp",
+                &headers,
+                json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}),
+            ),
+            Some(&local),
+        );
+        assert!(head.starts_with("HTTP/1.1 200"));
+        assert!(body.contains("read_files"));
+        assert!(
+            logs.lock()
+                .unwrap()
+                .iter()
+                .any(|entry| entry == "建立新的 MCP 会话")
+        );
+
+        let call = |name: &str, arguments: Value| {
+            let (head, body) = send(
+                &post(
+                    "/mcp",
+                    &headers,
+                    json!({
+                        "jsonrpc":"2.0", "id":3, "method":"tools/call",
+                        "params":{"name":name, "arguments":arguments}
+                    }),
+                ),
+                Some(&local),
+            );
+            assert!(head.starts_with("HTTP/1.1 200"));
+            serde_json::from_str::<Value>(&body).unwrap()["result"].clone()
+        };
+        let read = call("read_files", json!({"paths":["demo.rs"]}));
+        assert_eq!(read["isError"], false);
+        assert!(
+            read["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("pub fn demo()")
+        );
+        let outline = call("file_outline", json!({"path":"demo.rs"}));
+        assert_eq!(outline["isError"], false);
+        assert!(
+            outline["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("pub fn demo()")
+        );
+
+        let edit = json!({"path":"demo.rs", "old_text":"fn demo", "new_text":"fn updated"});
+        assert_eq!(call("edit_file", edit.clone())["isError"], true);
+        assert_eq!(fs::read_to_string(&file).unwrap(), original);
+        gateway
+            .lock()
+            .unwrap()
+            .set_permission(PermissionLevel::DirectReadWrite);
+        assert_eq!(call("edit_file", edit)["isError"], false);
+        assert_eq!(fs::read_to_string(&file).unwrap(), "pub fn updated() {}\n");
+        let mut gateway = gateway.lock().unwrap();
+        let change_id = gateway.changes[0].id.clone();
+        gateway.revert_change(&change_id).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), original);
     }
 
     #[test]
@@ -1260,55 +1662,27 @@ mod tests {
             PermissionLevel::Approval,
             true,
         ));
-        let auth = external_oauth();
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let addr = listener.local_addr().unwrap();
+        let auth = Arc::new(BuiltinOAuth::new());
+        let base = "https://demo.trycloudflare.com";
+        let owner_token = mint_test_token(&gateway, &auth, base);
+        let other_token = mint_test_token(&gateway, &auth, base);
+        let addr = "127.0.0.1:0".parse().unwrap();
 
         let exchange = |bearer: &str, session: &str, method: &str, params: Value| {
             let body = json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}).to_string();
-            let mut client = TcpStream::connect(addr).unwrap();
-            client
-                .set_read_timeout(Some(Duration::from_secs(3)))
-                .unwrap();
-            let legacy = if session.is_empty() {
+            let session_header = if session.is_empty() {
                 String::new()
             } else {
                 format!("Mcp-Session-Id: {session}\r\n")
             };
-            write!(
-                client,
-                "POST /mcp HTTP/1.1\r\nHost: bridge.example\r\nContent-Type: application/json\r\nAuthorization: Bearer {bearer}\r\n{legacy}Content-Length: {}\r\n\r\n{body}",
+            let request = format!(
+                "POST /mcp HTTP/1.1\r\nHost: demo.trycloudflare.com\r\nContent-Type: application/json\r\nAuthorization: Bearer {bearer}\r\n{session_header}Content-Length: {}\r\n\r\n{body}",
                 body.len()
-            )
-            .unwrap();
-            let (mut peer, _) = listener.accept().unwrap();
-            peer.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
-            let request = read_request(&mut peer).unwrap();
-            let principal = match request.unique_header("Authorization").ok().flatten() {
-                Some("Bearer valid") => Some("owner".to_owned()),
-                Some("Bearer other") => Some("other".to_owned()),
-                _ => None,
-            };
-            let noop = |_: &str| {};
-            let reply = if let Some(p) = principal {
-                gateway.lock().unwrap().rpc(&request, &p, &noop, &noop)
-            } else {
-                HttpReply {
-                    auth: Some(format!(
-                        "Bearer resource_metadata=\"{}\", scope=\"gemini.files\"",
-                        auth.metadata_url()
-                    )),
-                    ..HttpReply::empty("401 Unauthorized")
-                }
-            };
-            reply.send(&mut peer).unwrap();
-            drop(peer);
-            let mut wire = String::new();
-            client.read_to_string(&mut wire).unwrap();
-            let (head, body) = wire.split_once("\r\n\r\n").unwrap();
+            );
+            let (head, body) = send_http(addr, &request, &gateway, &auth, Some(base));
             (
                 head.to_owned(),
-                serde_json::from_str::<Value>(body).unwrap_or(Value::Null),
+                serde_json::from_str::<Value>(&body).unwrap_or(Value::Null),
             )
         };
 
@@ -1318,7 +1692,7 @@ mod tests {
                 .starts_with("HTTP/1.1 401")
         );
         let (head, _) = exchange(
-            "valid",
+            &owner_token,
             "",
             "initialize",
             json!({"protocolVersion":"2025-11-25"}),
@@ -1329,12 +1703,12 @@ mod tests {
             .unwrap()
             .trim();
         assert!(
-            exchange("other", session, "tools/list", json!({}))
+            exchange(&other_token, session, "tools/list", json!({}))
                 .0
                 .starts_with("HTTP/1.1 404")
         );
         assert_eq!(
-            exchange("valid", session, "tools/list", json!({})).1["result"]["tools"]
+            exchange(&owner_token, session, "tools/list", json!({})).1["result"]["tools"]
                 .as_array()
                 .unwrap()
                 .len(),
@@ -1342,7 +1716,7 @@ mod tests {
         );
         let call = |name, arguments| {
             exchange(
-                "valid",
+                &owner_token,
                 session,
                 "tools/call",
                 json!({"name":name,"arguments":arguments}),
@@ -1403,7 +1777,7 @@ mod tests {
             true,
         ));
         let builtin = Arc::new(BuiltinOAuth::new());
-        let auth = AuthProvider::Builtin(Arc::clone(&builtin));
+        let auth = Arc::clone(&builtin);
         let base = "https://demo-tunnel.trycloudflare.com";
         let dummy_addr: std::net::SocketAddr = "127.0.0.1:0".parse().unwrap();
 
@@ -1657,7 +2031,7 @@ mod tests {
         let verifier = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~";
         let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD
             .encode(Sha256::digest(verifier.as_bytes()));
-        let auth = AuthProvider::Builtin(Arc::clone(&builtin));
+        let auth = Arc::clone(&builtin);
         let dummy_addr: std::net::SocketAddr = "127.0.0.1:0".parse().unwrap();
         let base = "https://demo.trycloudflare.com";
         send_http(
@@ -1754,40 +2128,18 @@ mod tests {
     }
 
     #[test]
-    fn tunnel_parsers_and_path_blockers_work() {
-        assert_eq!(
-            tunnel::parse_trycloudflare_url("INF | +--- https://cool-bridge-123.trycloudflare.com ---+"),
-            Some("https://cool-bridge-123.trycloudflare.com".into())
-        );
-        assert_eq!(
-            tunnel::parse_trycloudflare_url("ignoring https://api.trycloudflare.com"),
-            None
-        );
-
-        let release = json!({
-            "assets": [
-                {
-                    "name": "cloudflared-windows-amd64.exe",
-                    "browser_download_url": "https://github.com/cloudflare/cloudflared/releases/download/2026.1.0/cloudflared-windows-amd64.exe",
-                    "digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-                }
-            ]
-        });
-        let (url, sha) = tunnel::extract_cloudflared_sha256(
-            Some(&release),
-            "",
-            "cloudflared-windows-amd64.exe",
-        );
-        assert!(url.unwrap().ends_with("cloudflared-windows-amd64.exe"));
-        assert_eq!(
-            sha.as_deref(),
-            Some("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
-        );
-
-        let blocked = vec![PathBuf::from(r"C:\work\proj")];
-        assert!(tunnel::is_path_blocked(Path::new(r"C:\work\proj"), &blocked));
-        assert!(tunnel::is_path_blocked(Path::new(r"C:\work\proj\bin"), &blocked));
-        assert!(!tunnel::is_path_blocked(Path::new(r"C:\Program Files\cloudflared"), &blocked));
+    fn tunnel_modes_migrate_and_local_mode_has_no_public_url() {
+        for legacy in ["cloudflare", "external"] {
+            let mode = serde_json::from_value::<TunnelMode>(json!(legacy)).unwrap();
+            assert_eq!(mode, TunnelMode::Tailscale);
+        }
+        let mode = serde_json::from_value::<TunnelMode>(json!("local")).unwrap();
+        assert_eq!(mode, TunnelMode::Local);
+        let tunnel = TunnelHandle::start(TailscaleLaunch::Local, 12345, Arc::new(|_| {}));
+        let snapshot = tunnel.snapshot();
+        assert_eq!(snapshot.mode, TunnelMode::Local);
+        assert_eq!(snapshot.state, "local");
+        assert!(snapshot.public_base_url.is_none());
     }
 
     #[test]
@@ -1796,7 +2148,7 @@ mod tests {
             port: 12345,
             folder: r"D:\work\demo".into(),
             recent_folders: vec![r"D:\work\demo".into()],
-            auth_mode: AuthMode::Builtin,
+            remember_folders: false,
             permission_level: PermissionLevel::DirectReadWrite,
             allow_list_files: true,
             auto_start: true,
@@ -1806,14 +2158,18 @@ mod tests {
                 args: vec!["test".into()],
                 description: "Run tests".into(),
             }],
+            tailscale_engine: TailscaleEngine::Embedded,
             tunnel: TunnelSnapshot {
                 mode: TunnelMode::Tailscale,
                 state: "ready".into(),
                 public_base_url: Some("https://demo.ts.net".into()),
+                auth_url: None,
                 detail: Some("Tailscale Funnel 已就绪".into()),
                 severity: None,
             },
             mcp_url: Some("https://demo.ts.net/mcp".into()),
+            local_mcp_url: Some("http://127.0.0.1:38450/mcp".into()),
+            preset_tasks: Vec::new(),
             pending_oauth: vec![PendingOAuthPreview {
                 req_id: "req-1".into(),
                 verify_code: "ABC-234".into(),
@@ -1870,13 +2226,16 @@ mod tests {
             "port",
             "folder",
             "recentFolders",
-            "authMode",
+            "rememberFolders",
             "permissionLevel",
             "allowListFiles",
             "autoStart",
             "presets",
             "tunnel",
+            "tailscaleEngine",
             "mcpUrl",
+            "localMcpUrl",
+            "presetTasks",
             "pendingOAuth",
             "approvedClients",
             "pending",
@@ -1887,6 +2246,7 @@ mod tests {
         }
         assert!(!obj.contains_key("pendingOauth"));
         assert_eq!(val["permissionLevel"], "directReadWrite");
+        assert_eq!(val["rememberFolders"], false);
         assert!(val["tunnel"].get("publicBaseUrl").is_some());
         assert!(val["pendingOAuth"][0].get("verifyCode").is_some());
         assert!(val["approvedClients"][0].get("redirectHosts").is_some());
@@ -1897,7 +2257,7 @@ mod tests {
 
     fn init_session_and_call(
         gateway: &Mutex<Gateway>,
-        auth: &AuthProvider,
+        auth: &BuiltinOAuth,
         token: &str,
         base: &str,
         method: &str,
@@ -1935,7 +2295,7 @@ mod tests {
     }
 
     fn mint_test_token(gateway: &Mutex<Gateway>, builtin: &Arc<BuiltinOAuth>, base: &str) -> String {
-        let auth = AuthProvider::Builtin(Arc::clone(builtin));
+        let auth = Arc::clone(builtin);
         let addr: std::net::SocketAddr = "127.0.0.1:0".parse().unwrap();
         let static_creds = builtin
             .create_static_client("Test", "https://example.com/cb")
@@ -1982,6 +2342,68 @@ mod tests {
     }
 
     #[test]
+    fn dual_endpoints_share_workspace_but_isolate_credentials_sessions_and_tasks() {
+        let (_temp, root) = temp_workspace();
+        fs::write(root.join("shared.txt"), "original").unwrap();
+        let gateway = Mutex::new(Gateway::new(
+            FilesystemService::active_workspace(&root).unwrap(), PermissionLevel::DirectReadWrite, true,
+        ));
+        gateway.lock().unwrap().set_workspace_root(root.clone());
+        gateway.lock().unwrap().set_presets(vec![PresetCommand {
+            name: "echo-test".into(), command: "cmd.exe".into(),
+            args: vec!["/d".into(), "/c".into(), "echo bridge-test".into()],
+            description: String::new(),
+        }]);
+        let auth = Arc::new(BuiltinOAuth::new());
+        let base = "https://demo.trycloudflare.com";
+        let web_token = mint_test_token(&gateway, &auth, base);
+        let local = loopback::Access::for_test("local-test-token", "chrome-extension://abcdefghijklmnopabcdefghijklmnop");
+        let stopping = AtomicBool::new(false);
+        let request = |token: &str, session: Option<&str>, method: &str, params: Value| {
+            let body = json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}).to_string();
+            let session = session.map(|id| format!("Mcp-Session-Id: {id}\r\n")).unwrap_or_default();
+            format!("POST /mcp HTTP/1.1\r\nHost: loopback.test\r\nAuthorization: Bearer {token}\r\n{session}Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len())
+        };
+        let send = |request: &str, local_access: Option<&loopback::Access>| {
+            send_http_with_control(request, &gateway, &auth, Some(base), local_access, &|_| {}, &stopping)
+        };
+        let init = json!({"protocolVersion":"2025-11-25"});
+        assert!(send(&request("local-test-token", None, "initialize", init.clone()), None).0.starts_with("HTTP/1.1 401"));
+        assert!(send(&request(&web_token, None, "initialize", init.clone()), Some(&local)).0.starts_with("HTTP/1.1 401"));
+        let session_id = |head: String| head.lines().find_map(|l| l.strip_prefix("Mcp-Session-Id: ")).unwrap().to_owned();
+        let web_session = session_id(send(&request(&web_token, None, "initialize", init.clone()), None).0);
+        let local_session = session_id(send(&request("local-test-token", None, "initialize", init.clone()), Some(&local)).0);
+        assert_ne!(web_session, local_session);
+        assert!(send(&request(&web_token, Some(&local_session), "tools/list", json!({})), None).0.starts_with("HTTP/1.1 404"));
+        let call = |token: &str, session: &str, local_access: Option<&loopback::Access>, name: &str, arguments: Value| {
+            let (_, body)=send(&request(token,Some(session),"tools/call",json!({"name":name,"arguments":arguments})),local_access);
+            serde_json::from_str::<Value>(&body).unwrap()["result"].clone()
+        };
+        let changed=call("local-test-token",&local_session,Some(&local),"edit_file",
+            json!({"path":"shared.txt","old_text":"original","new_text":"updated"}));
+        assert_eq!(changed["isError"],false);
+        let read=call(&web_token,&web_session,None,"read_file",json!({"path":"shared.txt"}));
+        assert!(read["content"][0]["text"].as_str().unwrap().contains("updated"));
+        let started=call(&web_token,&web_session,None,"start_preset_task",json!({"name":"echo-test","request_key":"dual-task"}));
+        assert_eq!(started["isError"],false);
+        let started:Value=serde_json::from_str(started["content"][0]["text"].as_str().unwrap()).unwrap();
+        let id=started["task_id"].as_str().unwrap();
+        assert_eq!(call("local-test-token",&local_session,Some(&local),"get_preset_task",json!({"task_id":id}))["isError"],true);
+        let reconnected=session_id(send(&request(&web_token,None,"initialize",init),None).0);
+        let deadline=std::time::Instant::now()+Duration::from_secs(5);
+        loop {
+            let state=call(&web_token,&reconnected,None,"get_preset_task",json!({"task_id":id}));
+            assert_eq!(state["isError"],false);
+            let state:Value=serde_json::from_str(state["content"][0]["text"].as_str().unwrap()).unwrap();
+            if state["terminal"]==true {assert_eq!(state["state"],"succeeded");break;}
+            assert!(std::time::Instant::now()<deadline);
+            thread::sleep(Duration::from_millis(20));
+        }
+        let output=call(&web_token,&reconnected,None,"read_preset_output",json!({"task_id":id,"stream":"stdout"}));
+        assert!(output["content"][0]["text"].as_str().unwrap().contains("bridge-test"));
+    }
+
+    #[test]
     fn direct_read_write_tools_search_edit_and_undo_revert() {
         let (_temp, root) = temp_workspace();
         fs::write(root.join("notes.md"), "line1\nline2\nline3\n").unwrap();
@@ -1995,7 +2417,7 @@ mod tests {
         let builtin = Arc::new(BuiltinOAuth::new());
         let base = "https://demo.trycloudflare.com";
         let token = mint_test_token(&gateway, &builtin, base);
-        let auth = AuthProvider::Builtin(Arc::clone(&builtin));
+        let auth = Arc::clone(&builtin);
 
         let call = |name: &str, args: Value| {
             let res = init_session_and_call(
@@ -2072,7 +2494,7 @@ mod tests {
         let builtin = Arc::new(BuiltinOAuth::new());
         let base = "https://demo.trycloudflare.com";
         let token = mint_test_token(&gateway, &builtin, base);
-        let auth = AuthProvider::Builtin(Arc::clone(&builtin));
+        let auth = Arc::clone(&builtin);
 
         // Create ticket in Session A
         let req_res = init_session_and_call(
@@ -2127,7 +2549,7 @@ mod tests {
         let builtin = Arc::new(BuiltinOAuth::new());
         let base = "https://demo.trycloudflare.com";
         let token = mint_test_token(&gateway, &builtin, base);
-        let auth = AuthProvider::Builtin(Arc::clone(&builtin));
+        let auth = Arc::clone(&builtin);
 
         let tool_names = || -> Vec<String> {
             let res = init_session_and_call(&gateway, &auth, &token, base, "tools/list", json!({}));
@@ -2166,7 +2588,7 @@ mod tests {
 
         let (client_id, client_secret, access_token, refresh_token) = {
             let builtin = Arc::new(BuiltinOAuth::load_or_new(store_path.clone()));
-            let auth = AuthProvider::Builtin(Arc::clone(&builtin));
+            let auth = Arc::clone(&builtin);
             let reg_body = json!({
                 "client_name": "Google",
                 "redirect_uris": ["https://oauth-redirect.googleusercontent.com/r/demo"],
@@ -2256,7 +2678,7 @@ mod tests {
         // Simulate full app restart by loading a fresh BuiltinOAuth from disk
         let new_access = {
             let reloaded = Arc::new(BuiltinOAuth::load_or_new(store_path.clone()));
-            let auth = AuthProvider::Builtin(Arc::clone(&reloaded));
+            let auth = Arc::clone(&reloaded);
 
             let init_body = json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}).to_string();
             let (head, _) = send_http(
@@ -2296,7 +2718,7 @@ mod tests {
         };
 
         let third = Arc::new(BuiltinOAuth::load_or_new(store_path));
-        let auth = AuthProvider::Builtin(third);
+        let auth = third;
         let init_body = json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}).to_string();
         let (head, _) = send_http(
             addr,
@@ -2325,7 +2747,7 @@ mod tests {
         let builtin = Arc::new(BuiltinOAuth::new());
         let base = "https://demo.trycloudflare.com";
         let token = mint_test_token(&gateway, &builtin, base);
-        let auth = AuthProvider::Builtin(Arc::clone(&builtin));
+        let auth = Arc::clone(&builtin);
         let addr: std::net::SocketAddr = "127.0.0.1:0".parse().unwrap();
 
         let init_body = json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}).to_string();
@@ -2438,7 +2860,7 @@ mod tests {
     }
 
     #[test]
-    fn persisted_sessions_survive_restart_self_heal_and_block_cross_owner() {
+    fn persisted_sessions_require_original_owner_and_live_authorization() {
         let (temp, root) = temp_workspace();
         let session_store = temp.0.join("app_data").join(SESSION_STORE_FILE_NAME);
         let host = "demo.trycloudflare.com";
@@ -2446,7 +2868,7 @@ mod tests {
         let addr: std::net::SocketAddr = "127.0.0.1:0".parse().unwrap();
 
         let builtin = Arc::new(BuiltinOAuth::new());
-        let auth = AuthProvider::Builtin(Arc::clone(&builtin));
+        let auth = Arc::clone(&builtin);
         let gw1 = Mutex::new(Gateway::with_session_store(
             FilesystemService::active_workspace(&root).unwrap(),
             PermissionLevel::AutoRead,
@@ -2454,6 +2876,7 @@ mod tests {
             Some(session_store.clone()),
         ));
         let token_a = mint_test_token(&gw1, &builtin, &base);
+        let client_a = builtin.snapshot().1[0].id.clone();
         let token_b = mint_test_token(&gw1, &builtin, &base);
 
         // Initialize session A and verify disk persistence stores only SHA-256 hash
@@ -2514,9 +2937,9 @@ mod tests {
         );
         assert!(head.starts_with("HTTP/1.1 404"));
 
-        // Unknown session ID for OAuth-authenticated client self-heals on POST /mcp
+        // An authenticated caller still needs a new initialize when ownership is unknown.
         let unknown_session = "gb-session-stale-after-eviction";
-        let (head, body) = send_http(
+        let (head, _) = send_http(
             addr,
             &format!(
                 "POST /mcp HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {token_a}\r\nMcp-Session-Id: {unknown_session}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{list_body}",
@@ -2526,10 +2949,41 @@ mod tests {
             &auth,
             Some(&base),
         );
-        assert!(head.starts_with("HTTP/1.1 200"));
-        assert!(serde_json::from_str::<Value>(&body).unwrap()["result"]["tools"].is_array());
+        assert!(head.starts_with("HTTP/1.1 404"));
         let disk_text_after = fs::read_to_string(&session_store).unwrap();
-        assert!(disk_text_after.contains(&oauth::sha256_hex(unknown_session)));
+        assert!(!disk_text_after.contains(&oauth::sha256_hex(unknown_session)));
+
+        builtin.revoke_client(&client_a).unwrap();
+        let (head, _) = send_http(
+            addr,
+            &format!(
+                "POST /mcp HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {token_a}\r\nMcp-Session-Id: {session_a}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{list_body}",
+                list_body.len()
+            ),
+            &gw2,
+            &auth,
+            Some(&base),
+        );
+        assert!(head.starts_with("HTTP/1.1 401"));
+    }
+
+    #[test]
+    fn embedded_tailscale_preferences_persist_without_auth_key() {
+        let config: StartConfig = serde_json::from_value(json!({
+            "folder": r"D:\work\demo",
+            "tailscaleEngine": "embedded",
+            "tailscaleHostname": "my-bridge",
+            "tailscaleAuthKey": "one-use-test-key"
+        })).unwrap();
+        assert_eq!(config.tailscale_auth_key.as_deref(), Some("one-use-test-key"));
+        let wire = serde_json::to_string(&config.to_saved()).unwrap();
+        assert!(!wire.contains("tailscaleAuthKey"));
+        assert!(!wire.contains("one-use-test-key"));
+        let saved = serde_json::from_str::<SavedWebBridgeConfig>(&wire).unwrap();
+        let restored = StartConfig::from_saved(&saved);
+        assert_eq!(restored.tailscale_engine, TailscaleEngine::Embedded);
+        assert_eq!(restored.tailscale_hostname, "my-bridge");
+        assert!(restored.tailscale_auth_key.is_none());
     }
 
     #[test]
@@ -2548,12 +3002,80 @@ mod tests {
             }],
             ..SavedWebBridgeConfig::default()
         };
-        write_saved_config(&cfg_path, &cfg);
+        write_saved_config(&cfg_path, &cfg).unwrap();
         let loaded = load_saved_config(&cfg_path);
         assert!(loaded.auto_start);
         assert_eq!(loaded.preferred_port, Some(45678));
         assert_eq!(loaded.presets.len(), 1);
         assert_eq!(loaded.presets[0].name, "unit-test");
+    }
+
+    #[test]
+    fn start_config_accepts_the_desktop_form_and_defaults_for_old_settings() {
+        let config: StartConfig = serde_json::from_value(json!({
+            "folder": r"D:\work\demo",
+            "tunnelMode": "local",
+            "permissionLevel": "autoRead",
+            "allowListFiles": true,
+            "wakeOnApproval": true,
+            "rememberFolders": false,
+            "autoStart": true
+        }))
+        .unwrap();
+        let saved = config.to_saved();
+        assert_eq!(saved.tunnel_mode, TunnelMode::Local);
+        assert!(!saved.remember_folders);
+        assert!(saved.auto_start);
+
+        let old: SavedWebBridgeConfig = serde_json::from_value(json!({
+            "folder": r"D:\work\demo",
+            "tunnelMode": "external",
+            "recentFolders": [r"D:\work\demo"]
+        }))
+        .unwrap();
+        assert_eq!(old.tunnel_mode, TunnelMode::Tailscale);
+        assert!(old.remember_folders);
+        assert_eq!(old.recent_folders, [r"D:\work\demo"]);
+    }
+
+    #[test]
+    fn workspace_memory_keeps_manual_entries_and_honors_automatic_recording() {
+        let (temp, _) = temp_workspace();
+        let cfg_path = temp.0.join(CONFIG_FILE_NAME);
+        let mut cfg = SavedWebBridgeConfig::default();
+        for index in 0..=MAX_RECENT_FOLDERS {
+            cfg.set_workspace(&format!(r"D:\work\project-{index}"));
+        }
+        assert_eq!(cfg.recent_folders.len(), MAX_RECENT_FOLDERS);
+        assert!(!cfg.recent_folders.iter().any(|path| path.ends_with("-0")));
+
+        cfg.set_workspace(r" d:\work\PROJECT-2 ");
+        assert_eq!(cfg.recent_folders[0], r"d:\work\PROJECT-2");
+        assert_eq!(
+            cfg.recent_folders
+                .iter()
+                .filter(|path| path.eq_ignore_ascii_case(r"D:\work\project-2"))
+                .count(),
+            1
+        );
+        cfg.remember_folders = false;
+        let previous = cfg.recent_folders.clone();
+        cfg.set_workspace(r"D:\work\temporary");
+        assert_eq!(cfg.recent_folders, previous);
+        assert_eq!(cfg.folder, r"D:\work\temporary");
+
+        let current = cfg.folder.clone();
+        record_recent_folder(&mut cfg, &current);
+        write_saved_config(&cfg_path, &cfg).unwrap();
+        let mut loaded = load_saved_config(&cfg_path);
+        assert!(!loaded.remember_folders);
+        assert_eq!(loaded.recent_folders[0], current);
+        remove_recent_folder(&mut loaded, r"d:\WORK\temporary");
+        write_saved_config(&cfg_path, &loaded).unwrap();
+
+        let reloaded = load_saved_config(&cfg_path);
+        assert_eq!(reloaded.folder, current);
+        assert!(!reloaded.recent_folders.contains(&current));
     }
 
     #[test]
@@ -2578,7 +3100,7 @@ mod tests {
         let builtin = Arc::new(BuiltinOAuth::new());
         let base = "https://demo.trycloudflare.com";
         let token = mint_test_token(&gateway, &builtin, base);
-        let auth = AuthProvider::Builtin(Arc::clone(&builtin));
+        let auth = Arc::clone(&builtin);
 
         let call = |name: &str, args: Value| {
             let res = init_session_and_call(
@@ -2652,7 +3174,7 @@ mod tests {
         let builtin = Arc::new(BuiltinOAuth::new());
         let base = "https://demo.trycloudflare.com";
         let token = mint_test_token(&gateway, &builtin, base);
-        let auth = AuthProvider::Builtin(Arc::clone(&builtin));
+        let auth = Arc::clone(&builtin);
 
         let call = |name: &str, args: Value| {
             let res = init_session_and_call(
@@ -2712,6 +3234,95 @@ mod tests {
         assert_eq!(fs::read_to_string(root.join("notes.txt")).unwrap(), original);
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn preset_execution_keeps_gateway_available_and_cancels_on_workspace_switch() {
+        let (_temp, root) = temp_workspace();
+        let (_next_temp, next_root) = temp_workspace();
+        let mut gateway = Gateway::new(
+            FilesystemService::active_workspace(&root).unwrap(),
+            PermissionLevel::AutoRead,
+            true,
+        );
+        gateway.set_workspace_root(root);
+        let python = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .join("runtime/python/python.exe");
+        gateway.set_presets(vec![PresetCommand {
+            name: "long-test".into(),
+            command: python.to_string_lossy().into_owned(),
+            args: vec!["-c".into(), "import time; time.sleep(30)".into()],
+            description: String::new(),
+        }]);
+        let gateway = Mutex::new(gateway);
+        let auth = Arc::new(BuiltinOAuth::new());
+        let base = "https://demo.trycloudflare.com";
+        let token = mint_test_token(&gateway, &auth, base);
+        let init = json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}).to_string();
+        let (headers, _) = send_http(
+            "127.0.0.1:0".parse().unwrap(),
+            &format!(
+                "POST /mcp HTTP/1.1\r\nHost: demo.trycloudflare.com\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{init}",
+                init.len()
+            ),
+            &gateway,
+            &auth,
+            Some(base),
+        );
+        let session = headers.lines()
+            .find_map(|line| line.strip_prefix("Mcp-Session-Id: "))
+            .unwrap().trim();
+        let stopping = AtomicBool::new(false);
+        let (started, wait_started) = std::sync::mpsc::channel();
+        let (advance, wait_advance) = std::sync::mpsc::channel();
+        let body = json!({
+            "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+            "params": {"name": "run_preset", "arguments": {"name": "long-test"}}
+        })
+        .to_string();
+        let request = format!(
+            "POST /mcp HTTP/1.1\r\nHost: demo.trycloudflare.com\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nMcp-Session-Id: {session}\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len(),
+        );
+
+        thread::scope(|scope| {
+            let gateway_ref = &gateway;
+            let worker = scope.spawn(move || {
+                send_http_with_control(
+                    &request,
+                    gateway_ref,
+                    &auth,
+                    Some(base),
+                    None,
+                    &|message| {
+                        if message.starts_with("执行预设命令:") {
+                            started.send(()).unwrap();
+                            wait_advance.recv_timeout(Duration::from_secs(3)).unwrap();
+                        }
+                    },
+                    &stopping,
+                )
+            });
+            wait_started.recv_timeout(Duration::from_secs(3)).unwrap();
+            let mut live_gateway = gateway.try_lock().expect("preset held the gateway lock");
+            live_gateway.set_workspace(FilesystemService::active_workspace(&next_root).unwrap());
+            live_gateway.set_workspace_root(next_root);
+            drop(live_gateway);
+            advance.send(()).unwrap();
+            let (head, body) = worker.join().unwrap();
+            assert!(head.starts_with("HTTP/1.1 200"));
+            let response: Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(response["result"]["isError"], true);
+            assert!(
+                response["result"]["content"][0]["text"]
+                    .as_str()
+                    .unwrap()
+                    .contains("cancelled before execution")
+            );
+        });
+    }
+
     #[test]
     fn allowlisted_run_preset_executes_without_shell_and_validates_definitions() {
         assert!(
@@ -2751,7 +3362,7 @@ mod tests {
         let builtin = Arc::new(BuiltinOAuth::new());
         let base = "https://demo.trycloudflare.com";
         let token = mint_test_token(&gateway, &builtin, base);
-        let auth = AuthProvider::Builtin(Arc::clone(&builtin));
+        let auth = Arc::clone(&builtin);
 
         let list = init_session_and_call(&gateway, &auth, &token, base, "tools/list", json!({}));
         let names: Vec<&str> = list["result"]["tools"]
@@ -2811,7 +3422,7 @@ mod tests {
         let builtin = Arc::new(BuiltinOAuth::new());
         let base = "https://demo.trycloudflare.com";
         let token = mint_test_token(&gateway, &builtin, base);
-        let auth = AuthProvider::Builtin(Arc::clone(&builtin));
+        let auth = Arc::clone(&builtin);
 
         let call = |name: &str, args: Value| {
             let res = init_session_and_call(

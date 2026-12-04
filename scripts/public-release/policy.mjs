@@ -47,6 +47,7 @@ const PUBLIC_EXACT = new Set([
   "runtime-policy.toml",
   "scripts/prepare-toolbox.mjs",
   "scripts/prepare-lb018-resources.mjs",
+  "scripts/build-tsnet-funnel.mjs",
   "compatibility/coding-tools/0.2.2/tools-list.json",
 ]);
 
@@ -60,6 +61,7 @@ const PUBLIC_PREFIXES = [
   "scripts/public-release/",
   "scripts/test/",
   "scripts/verify-schema44/",
+  "tools/tsnet-funnel/",
   "tests/",
 ];
 
