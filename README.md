@@ -51,10 +51,10 @@ Web 和 AI Studio 端点共享工程环境，但不共享认证凭据。公网�
 
 ### 方式一：Gemini Web / Task（官方自定义 MCP 应用）
 
-1. 确认 Gemini 账号已开放「添加自定义应用」或 [Developer Mode](https://gemini.google.com/devmode) 的创建入口。账号、地区、语言及功能可用性以 [Google 官方说明](https://support.google.com/gemini/answer/17209137) 为准。
+1. 确认 Gemini 账号已开放 [关联应用](https://gemini.google.com/customize/connectors) 的 **自定义入口**。账号、地区、语言及功能可用性以 [Google 官方说明](https://support.google.com/gemini/answer/17209137) 为准。
 2. 在 Gemini Web Bridge 的 Web 桥接页选择工作目录，点击「启动 Web 桥接」。
-3. 默认使用内置 Tailscale 节点。首次运行按提示在浏览器登录 Tailscale；Tailnet 需启用 MagicDNS、HTTPS 和相应 Funnel 权限。也可切换至已经配置好的系统 Tailscale 客户端。
-4. 隧道就绪后复制公网 MCP 地址（通常为 `https://<节点域名>/mcp`），在 [Gemini Developer Mode](https://developers.google.com/connected-apps/mcp/dev-mode/usage) 创建自定义应用。
+3. 默认使用内置 Tailscale 节点。首次运行按提示在浏览器登录 Tailscale；Tailnet 需启用 MagicDNS、HTTPS 和相应 Funnel 权限。
+4. 隧道就绪后复制公网 MCP 地址（通常为 `https://<节点域名>/mcp`），在  [关联应用](https://gemini.google.com/customize/connectors) 创建 **自定义应用**。
 5. 按 Google 和桌面端的 OAuth 提示完成授权；需要静态客户端时，可在软件设置中生成 Client ID 和 Secret。
 6. 回到 Gemini，启用该自定义应用，先测试列出项目目录、读取文件，再开展工程操作。Task 模式及写入调用是否可用取决于 Google 客户端的能力和审批要求。
 
