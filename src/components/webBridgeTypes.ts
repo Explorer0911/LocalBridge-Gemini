@@ -1,8 +1,9 @@
+export type BridgeChannel = "web" | "local";
 export type TunnelMode = "tailscale" | "local";
 export type TailscaleEngine = "embedded" | "system";
 export type PermissionLevel = "approval" | "autoRead" | "directReadWrite";
 export type WebBridgePage = "web" | "aistudio";
-export type WebBridgeModal = "projects" | "settings" | "diagnostics" | null;
+export type WebBridgeModal = "projects" | "settings" | "diagnostics" | "context" | null;
 
 export type PresetCommand = {
   name: string;
@@ -17,10 +18,15 @@ export type SavedConfig = {
   localPort?: number;
   extensionOrigin?: string | null;
   folder: string;
+  localFolder?: string;
+  localPermissionLevel?: PermissionLevel;
+  localAutoStart?: boolean;
   recentFolders?: string[];
   tunnelMode: TunnelMode;
   rememberFolders: boolean;
   permissionLevel: PermissionLevel;
+  shellAutoApprove?: boolean;
+  localShellAutoApprove?: boolean;
   allowListFiles: boolean;
   wakeOnApproval: boolean;
   autoStart?: boolean;
@@ -73,7 +79,7 @@ export type StaticClientCreds = {
 export type Preview = {
   id: string;
   path: string;
-  action: "read" | "create" | "replace";
+  action: "read" | "create" | "replace" | "shell";
   before: string | null;
   after: string | null;
   createdAtMs: number;
@@ -97,12 +103,23 @@ export type LogEntry = {
 };
 
 export type WebBridgeStatus = {
+  webRunning?: boolean;
+  localRunning?: boolean;
+  localLogs?: LogEntry[];
+  localRecentChanges?: FileChangeRecord[];
+  localPending?: Preview[];
+  localPresetTasks?: WebBridgeStatus["presetTasks"];
   tailscaleEngine?: TailscaleEngine;
   port: number;
   folder: string;
+  localFolder?: string;
+  localPermissionLevel?: PermissionLevel;
+  localAutoStart?: boolean;
   recentFolders: string[];
   rememberFolders: boolean;
   permissionLevel: PermissionLevel;
+  shellAutoApprove?: boolean;
+  localShellAutoApprove?: boolean;
   allowListFiles: boolean;
   autoStart?: boolean;
   presets?: PresetCommand[];
@@ -156,6 +173,7 @@ export const actionLabels: Record<Preview["action"] | FileChangeRecord["action"]
   write: "写入文件",
   edit: "编辑文件",
   delete: "删除文件",
+  shell: "执行命令",
 };
 
 export const shortPermissionLabels: Record<PermissionLevel, string> = {
@@ -176,6 +194,10 @@ export const TOOL_LOG_PREFIXES = [
   "执行预设命令:",
   "预设命令完成:",
   "预设命令失败:",
+  "执行 PowerShell:",
+  "PowerShell 完成:",
+  "PowerShell 失败:",
+  "待审批 PowerShell 命令:",
   "自动允许读取:",
   "待审批文件操作",
 ];
@@ -216,6 +238,10 @@ const ACTIVITY_PATTERNS: Array<{
   { prefix: "执行预设命令:", action: "运行命令", outcome: "pending", statusLabel: "运行中" },
   { prefix: "预设命令完成:", action: "运行命令", outcome: "ok", statusLabel: "完成" },
   { prefix: "预设命令失败:", action: "运行命令", outcome: "error", statusLabel: "失败" },
+  { prefix: "执行 PowerShell:", action: "执行命令", outcome: "pending", statusLabel: "运行中" },
+  { prefix: "PowerShell 完成:", action: "执行命令", outcome: "ok", statusLabel: "完成" },
+  { prefix: "PowerShell 失败:", action: "执行命令", outcome: "error", statusLabel: "失败" },
+  { prefix: "待审批 PowerShell 命令:", action: "待确认命令", outcome: "pending", statusLabel: "待确认" },
   { prefix: "待审批文件操作", action: "待确认", outcome: "pending", statusLabel: "待确认" },
 ];
 
@@ -223,11 +249,12 @@ export function parseActivityLog(message: string): ParsedActivity {
   for (const rule of ACTIVITY_PATTERNS) {
     if (message.startsWith(rule.prefix)) {
       const rest = message.slice(rule.prefix.length).replace(/^[:：\s]+/, "").trim();
-      const presetResult = rule.prefix === "预设命令完成:"
-        ? rest.match(/\(code=(Some\(-?\d+\)|None), \d+ms(?:, (超时|已取消))?\)$/)
-        : null;
+      const presetResult =
+        rule.prefix === "预设命令完成:" || rule.prefix === "PowerShell 完成:"
+          ? rest.match(/\(code=(?:Some\((-?\d+)\)|None), \d+ms(?:, (超时|已取消))?\)$/)
+          : null;
       const statusLabel = presetResult?.[2]
-        ?? (presetResult && presetResult[1] !== "Some(0)" ? "失败" : rule.statusLabel);
+        ?? (presetResult && presetResult[1] !== "0" ? "失败" : rule.statusLabel);
       return {
         action: rule.action,
         detail: rest || message,

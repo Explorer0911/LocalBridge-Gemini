@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 
@@ -52,35 +52,62 @@ function publishDevCopy(source, staged, filename) {
   publish(staged, resolve(devOutput, filename));
 }
 
+function canLaunchGo() {
+  const probe = spawnSync(go, ["version"], {
+    cwd: source, env, windowsHide: true, stdio: "ignore",
+  });
+  return probe.error?.code !== "ENOENT";
+}
+
+function tryReusePrebuiltSidecar(binaryStage, noticesStage) {
+  if (canLaunchGo()) return false;
+  const prebuiltBinary = resolve(devOutput, "tsnet-funnel.exe");
+  const prebuiltNotices = resolve(devOutput, "THIRD-PARTY-LICENSES.txt");
+  if (!existsSync(prebuiltBinary) || !existsSync(prebuiltNotices)) return false;
+  if (statSync(prebuiltBinary).size === 0 || statSync(prebuiltNotices).size === 0) return false;
+
+  const binary = resolve(output, "tsnet-funnel.exe");
+  const notices = resolve(output, "THIRD-PARTY-LICENSES.txt");
+  copyFileSync(prebuiltBinary, binaryStage);
+  copyFileSync(prebuiltNotices, noticesStage);
+  publish(binaryStage, binary);
+  publish(noticesStage, notices);
+  process.stderr.write("[tsnet-funnel] 未检测到 Go，已复用预构建的 runtime/tailscale-funnel/tsnet-funnel.exe\n");
+  console.log(binary);
+  return true;
+}
+
 const binaryStage = resolve(staging, "tsnet-funnel." + process.pid + ".tmp");
 const noticesStage = resolve(staging, "licenses." + process.pid + ".tmp");
 try {
-  run(["build", "-buildvcs=false", "-mod=readonly", "-trimpath", "-ldflags=-s -w", "-o", binaryStage, "."]);
-  const goRoot = run(["env", "GOROOT"], true).trim();
-  const entries = run([
-    "list", "-buildvcs=false", "-mod=readonly", "-deps", "-f",
-    "{{with .Module}}{{if not .Main}}{{.Path}}\t{{.Version}}\t{{.Dir}}{{end}}{{end}}", ".",
-  ], true);
-  const modules = [...new Set(entries.split(/\r?\n/).filter(Boolean))].sort();
-  const licenseText = ["LocalBridge embedded Tailscale Funnel dependencies\n",
-    "=== Go standard library ===\n", ...readNotices(goRoot)];
-  for (const row of modules) {
-    const [name, version, directory] = row.split("\t");
-    const texts = readNotices(directory);
-    if (!texts.length) throw new Error("未找到 Go 模块许可证：" + name + " " + version);
-    licenseText.push("=== " + name + " " + version + " ===\n", ...texts);
+  if (!tryReusePrebuiltSidecar(binaryStage, noticesStage)) {
+    run(["build", "-buildvcs=false", "-mod=readonly", "-trimpath", "-ldflags=-s -w", "-o", binaryStage, "."]);
+    const goRoot = run(["env", "GOROOT"], true).trim();
+    const entries = run([
+      "list", "-buildvcs=false", "-mod=readonly", "-deps", "-f",
+      "{{with .Module}}{{if not .Main}}{{.Path}}\t{{.Version}}\t{{.Dir}}{{end}}{{end}}", ".",
+    ], true);
+    const modules = [...new Set(entries.split(/\r?\n/).filter(Boolean))].sort();
+    const licenseText = ["LocalBridge embedded Tailscale Funnel dependencies\n",
+      "=== Go standard library ===\n", ...readNotices(goRoot)];
+    for (const row of modules) {
+      const [name, version, directory] = row.split("\t");
+      const texts = readNotices(directory);
+      if (!texts.length) throw new Error("未找到 Go 模块许可证：" + name + " " + version);
+      licenseText.push("=== " + name + " " + version + " ===\n", ...texts);
+    }
+    writeFileSync(noticesStage, licenseText.join("\n"), "utf8");
+    const binary = resolve(output, "tsnet-funnel.exe");
+    const notices = resolve(output, "THIRD-PARTY-LICENSES.txt");
+    publish(binaryStage, binary);
+    publish(noticesStage, notices);
+    if (values.dev) {
+      mkdirSync(devOutput, { recursive: true });
+      publishDevCopy(binary, binaryStage, "tsnet-funnel.exe");
+      publishDevCopy(notices, noticesStage, "THIRD-PARTY-LICENSES.txt");
+    }
+    console.log(binary);
   }
-  writeFileSync(noticesStage, licenseText.join("\n"), "utf8");
-  const binary = resolve(output, "tsnet-funnel.exe");
-  const notices = resolve(output, "THIRD-PARTY-LICENSES.txt");
-  publish(binaryStage, binary);
-  publish(noticesStage, notices);
-  if (values.dev) {
-    mkdirSync(devOutput, { recursive: true });
-    publishDevCopy(binary, binaryStage, "tsnet-funnel.exe");
-    publishDevCopy(notices, noticesStage, "THIRD-PARTY-LICENSES.txt");
-  }
-  console.log(binary);
 } finally {
   rmSync(binaryStage, { force: true });
   rmSync(noticesStage, { force: true });

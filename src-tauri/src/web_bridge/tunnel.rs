@@ -51,7 +51,6 @@ pub(crate) enum TailscaleEngine {
 }
 
 pub(crate) enum TailscaleLaunch {
-    Local,
     System,
     Embedded {
         state_dir: PathBuf,
@@ -73,6 +72,10 @@ pub(crate) struct TunnelSnapshot {
 }
 
 impl TunnelSnapshot {
+    pub(super) fn local() -> Self {
+        Self::new(TunnelMode::Local, "local", "仅本机回环监听，不暴露公网地址")
+    }
+
     fn new(mode: TunnelMode, state: &str, detail: &str) -> Self {
         Self {
             mode,
@@ -157,47 +160,51 @@ impl TunnelHandle {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn ready_for_test(public_base: &str) -> Arc<Self> {
+        let mut snapshot = TunnelSnapshot::new(TunnelMode::Tailscale, "ready", "Test Funnel");
+        snapshot.public_base_url = Some(public_base.into());
+        Arc::new(Self {
+            shared: Arc::new(SharedTunnel {
+                snapshot: Mutex::new(snapshot),
+                stop: AtomicBool::new(false),
+                notify: Arc::new(|_| {}),
+            }),
+            worker: Mutex::new(None),
+        })
+    }
+
     pub(crate) fn start(launch: TailscaleLaunch, port: u16, notify: Arc<Notify>) -> Arc<Self> {
-        let initial = if matches!(launch, TailscaleLaunch::Local) {
-            TunnelSnapshot::new(TunnelMode::Local, "local", "仅本机回环监听，不暴露公网地址")
-        } else {
-            TunnelSnapshot::new(
+        let shared = Arc::new(SharedTunnel {
+            snapshot: Mutex::new(TunnelSnapshot::new(
                 TunnelMode::Tailscale,
                 "starting",
                 "正在配置 Tailscale Funnel…",
-            )
-        };
-        let shared = Arc::new(SharedTunnel {
-            snapshot: Mutex::new(initial),
+            )),
             stop: AtomicBool::new(false),
             notify,
         });
-        let worker = if matches!(launch, TailscaleLaunch::Local) {
-            None
-        } else {
-            let state = Arc::clone(&shared);
-            match thread::Builder::new()
-                .name("gwb-tailscale-tunnel".into())
-                .spawn(move || match launch {
-                    TailscaleLaunch::Local => {}
-                    TailscaleLaunch::System => run_system(&state, port),
-                    TailscaleLaunch::Embedded {
-                        state_dir,
-                        hostname,
-                        auth_key,
-                    } => {
-                        if let Err(message) =
-                            run_embedded(&state, port, &state_dir, &hostname, auth_key)
-                        {
-                            state.error(&message);
-                        }
+        let state = Arc::clone(&shared);
+        let worker = match thread::Builder::new()
+            .name("gwb-tailscale-tunnel".into())
+            .spawn(move || match launch {
+                TailscaleLaunch::System => run_system(&state, port),
+                TailscaleLaunch::Embedded {
+                    state_dir,
+                    hostname,
+                    auth_key,
+                } => {
+                    if let Err(message) =
+                        run_embedded(&state, port, &state_dir, &hostname, auth_key)
+                    {
+                        state.error(&message);
                     }
-                }) {
-                Ok(worker) => Some(worker),
-                Err(_) => {
-                    shared.error("无法启动 Tailscale 隧道后台任务");
-                    None
                 }
+            }) {
+            Ok(worker) => Some(worker),
+            Err(_) => {
+                shared.error("无法启动 Tailscale 隧道后台任务");
+                None
             }
         };
         Arc::new(Self {

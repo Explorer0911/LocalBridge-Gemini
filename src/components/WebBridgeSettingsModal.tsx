@@ -20,6 +20,7 @@ type Props = {
   onRestartWeb: () => void;
   busy: boolean;
   permissionLevel: PermissionLevel;
+  shellAutoApprove: boolean;
   allowListFiles: boolean;
   wakeOnApproval: boolean;
   autoStart: boolean;
@@ -34,6 +35,7 @@ type Props = {
   approvedClients: ApprovedClient[];
   staticCreds: StaticClientCreds | null;
   onChangePermission: (level: PermissionLevel) => void;
+  onChangeShellAutoApprove: (enabled: boolean) => void;
   onChangeAllowListFiles: (enabled: boolean) => void;
   onChangeWakeOnApproval: (enabled: boolean) => void;
   onChangeAutoStart: (enabled: boolean) => void;
@@ -58,6 +60,7 @@ export function WebBridgeSettingsModal({
   onRestartWeb,
   busy,
   permissionLevel,
+  shellAutoApprove,
   allowListFiles,
   wakeOnApproval,
   autoStart,
@@ -72,6 +75,7 @@ export function WebBridgeSettingsModal({
   approvedClients,
   staticCreds,
   onChangePermission,
+  onChangeShellAutoApprove,
   onChangeAllowListFiles,
   onChangeWakeOnApproval,
   onChangeAutoStart,
@@ -95,13 +99,19 @@ export function WebBridgeSettingsModal({
   const [staticName, setStaticName] = useState("Gemini Developer Mode");
   const [staticRedirect, setStaticRedirect] = useState("");
 
+  const channelLabel = page === "web" ? "Web 桥接" : "AI Studio 本机直连";
   const nodeHostname = tailscaleHostname.trim().toLowerCase();
 
   return (
-    <WebBridgeDialog title="设置" titleId="wb-settings-title" notice={notice} onClose={onClose}>
+    <WebBridgeDialog
+      title={`设置 · ${channelLabel}`}
+      titleId="wb-settings-title"
+      notice={notice}
+      onClose={onClose}
+    >
         <section className="wb-setting-group">
-          <div className="wb-setting-title">权限模式</div>
-          <div className="wb-segmented" role="radiogroup" aria-label="权限模式">
+          <div className="wb-setting-title">{channelLabel}权限模式</div>
+          <div className="wb-segmented" role="radiogroup" aria-label={channelLabel + "权限模式"}>
             {(["approval", "autoRead", "directReadWrite"] as const).map((lvl) => (
               <button
                 key={lvl}
@@ -134,6 +144,24 @@ export function WebBridgeSettingsModal({
         </section>
 
         <section className="wb-setting-group">
+          <div className="wb-setting-title">{channelLabel} PowerShell 命令工具</div>
+          <label className="wb-check" style={{ marginTop: 0 }}>
+            <input
+              type="checkbox"
+              checked={shellAutoApprove}
+              disabled={busy}
+              onChange={(event) => onChangeShellAutoApprove(event.target.checked)}
+            />
+            <span>允许直接执行命令（免审批）</span>
+          </label>
+          <p className={`wb-perm-hint ${shellAutoApprove ? "wb-perm-hint-warn" : ""}`}>
+            {shellAutoApprove
+              ? "已开启直接执行：可直接运行 PowerShell，并自动精简 8 个重叠只读探测工具以降低 Token 消耗（保留文件读写与撤销；重连后刷新工具列表，仍锁定普通用户权限、60 秒默认超时与 12 KiB 截断）。"
+              : "默认每条命令都需在桌面端看到完整命令行并点击「批准执行」（与上方文件权限模式独立）。"}
+          </p>
+        </section>
+
+        <section className="wb-setting-group">
           <div className="wb-setting-title">通用与安全</div>
           <label className="wb-check">
             <input
@@ -142,7 +170,7 @@ export function WebBridgeSettingsModal({
               disabled={busy}
               onChange={(event) => onChangeAutoStart(event.target.checked)}
             />
-            <span>启动软件时自动恢复上次运行的桥接模式</span>
+            <span>启动软件时自动开启 {channelLabel}</span>
           </label>
           <label className="wb-check">
             <input

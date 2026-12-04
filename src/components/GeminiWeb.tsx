@@ -7,13 +7,13 @@ import { WebBridgeSettingsModal } from "./WebBridgeSettingsModal";
 import { WorkspaceContext } from "./WorkspaceContext";
 import { collapseDiffContext, computeLineDiff } from "./webBridgeDiff";
 import {
+  type BridgeChannel,
   type LogEntry,
   type PermissionLevel,
   type PresetCommand,
   type SavedConfig,
   type StaticClientCreds,
   type TailscaleEngine,
-  type TunnelMode,
   type WebBridgeModal,
   type WebBridgePage,
   type WebBridgeStatus,
@@ -47,11 +47,12 @@ export function GeminiWeb({
   initialToast?: { text: string; isError?: boolean } | null;
 }) {
   const [page, setPage] = useState<WebBridgePage>(
-    initialPage ?? (initialStatus?.tunnel.mode === "local" ? "aistudio" : "web"),
+    initialPage ?? "web",
   );
   const [activeModal, setActiveModal] = useState<WebBridgeModal>(initialModal);
 
-  const [folder, setFolder] = useState(initialStatus?.folder ?? "");
+  const [webFolder, setWebFolder] = useState(initialStatus?.folder ?? "");
+  const [localFolder, setLocalFolder] = useState(initialStatus?.localFolder ?? initialStatus?.folder ?? "");
   const [recentFolders, setRecentFolders] = useState<string[]>(
     initialStatus?.recentFolders ?? [],
   );
@@ -68,15 +69,26 @@ export function GeminiWeb({
   const [permissionLevel, setPermissionLevel] = useState<PermissionLevel>(
     initialStatus?.permissionLevel ?? "autoRead",
   );
+  const [localPermissionLevel, setLocalPermissionLevel] = useState<PermissionLevel>(
+    initialStatus?.localPermissionLevel ?? initialStatus?.permissionLevel ?? "autoRead",
+  );
+  const [shellAutoApprove, setShellAutoApprove] = useState(
+    initialStatus?.shellAutoApprove ?? false,
+  );
+  const [localShellAutoApprove, setLocalShellAutoApprove] = useState(
+    initialStatus?.localShellAutoApprove ?? initialStatus?.shellAutoApprove ?? false,
+  );
   const [allowListFiles, setAllowListFiles] = useState(
     initialStatus?.allowListFiles ?? true,
   );
   const [wakeOnApproval, setWakeOnApproval] = useState(true);
   const [autoStart, setAutoStart] = useState(initialStatus?.autoStart ?? false);
+  const [localAutoStart, setLocalAutoStart] = useState(initialStatus?.localAutoStart ?? false);
   const [presets, setPresets] = useState<PresetCommand[]>(initialStatus?.presets ?? []);
 
   const [status, setStatus] = useState<WebBridgeStatus | null>(initialStatus);
   const [idleLogs, setIdleLogs] = useState<LogEntry[]>([]);
+  const [localIdleLogs, setLocalIdleLogs] = useState<LogEntry[]>([]);
   const [statusUnavailable, setStatusUnavailable] = useState(false);
   const [toast, setToast] = useState<{ text: string; isError: boolean } | null>(
     initialToast
@@ -103,10 +115,11 @@ export function GeminiWeb({
   const refresh = useCallback(async (isLive: () => boolean = () => true) => {
     const request = ++statusRequest.current;
     try {
-      const next = await invoke<{ bridge: WebBridgeStatus | null; idleLogs: LogEntry[] }>("gemini_web_status");
+      const next = await invoke<{ bridge: WebBridgeStatus | null; idleLogs: LogEntry[]; localIdleLogs?: LogEntry[] }>("gemini_web_status");
       if (request === statusRequest.current && isLive()) {
         setStatus(next.bridge);
         setIdleLogs(next.idleLogs);
+        setLocalIdleLogs(next.localIdleLogs ?? []);
         setStatusUnavailable(false);
         setNowMs(Date.now());
       }
@@ -121,21 +134,23 @@ export function GeminiWeb({
     void invoke<SavedConfig>("gemini_web_load_config")
       .then((cfg) => {
         if (!live || !cfg) return;
-        if (cfg.folder) setFolder(cfg.folder);
+        setWebFolder(cfg.folder);
+        setLocalFolder(cfg.localFolder ?? cfg.folder);
         if (Array.isArray(cfg.recentFolders)) setRecentFolders(cfg.recentFolders);
         setTailscaleEngine(cfg.tailscaleEngine ?? "embedded");
         setTailscaleHostname(cfg.tailscaleHostname ?? "gemini-bridge");
         setLocalPort(cfg.localPort === 0 ? "" : String(cfg.localPort ?? 38450));
         setExtensionOrigin(cfg.extensionOrigin ?? "");
         setRememberFolders(cfg.rememberFolders ?? true);
-        if (cfg.permissionLevel) setPermissionLevel(cfg.permissionLevel);
+        setPermissionLevel(cfg.permissionLevel ?? "autoRead");
+        setLocalPermissionLevel(cfg.localPermissionLevel ?? cfg.permissionLevel ?? "autoRead");
+        setShellAutoApprove(cfg.shellAutoApprove ?? false);
+        setLocalShellAutoApprove(cfg.localShellAutoApprove ?? cfg.shellAutoApprove ?? false);
         setAllowListFiles(cfg.allowListFiles ?? true);
         setWakeOnApproval(cfg.wakeOnApproval ?? true);
         setAutoStart(cfg.autoStart ?? false);
+        setLocalAutoStart(cfg.localAutoStart ?? false);
         if (Array.isArray(cfg.presets)) setPresets(cfg.presets);
-        if (!userSwitchedPage.current && cfg.tunnelMode === "local") {
-          setPage("aistudio");
-        }
       })
       .catch(() => undefined);
     return () => {
@@ -175,8 +190,10 @@ export function GeminiWeb({
     };
   }, [refresh]);
 
-  const pendingTotal =
-    (status?.pendingOAuth?.length ?? 0) + (status?.pending?.length ?? 0);
+  const channel: BridgeChannel = page === "web" ? "web" : "local";
+  const webPendingCount = (status?.pendingOAuth?.length ?? 0) + (status?.pending?.length ?? 0);
+  const localPendingCount = status?.localPending?.length ?? 0;
+  const pendingTotal = channel === "web" ? webPendingCount : localPendingCount;
 
   useEffect(() => {
     if (pendingTotal > prevPendingCountRef.current) {
@@ -216,11 +233,21 @@ export function GeminiWeb({
     }
   }
 
-  const selectedFolder = status?.folder ?? folder;
+  const currentWebFolder = status?.folder ?? webFolder;
+  const currentLocalFolder = status?.localFolder ?? (status?.folder || localFolder);
+  const selectedFolder = channel === "web" ? currentWebFolder : currentLocalFolder;
+  const channelLabel = channel === "web" ? "Web" : "AI Studio";
   const savedFolders = status?.recentFolders ?? recentFolders;
   const rememberSelectedFolders = status?.rememberFolders ?? rememberFolders;
-  const currentPerm: PermissionLevel = status?.permissionLevel ?? permissionLevel;
-  const currentAutoStart = status?.autoStart ?? autoStart;
+  const webPermission = status?.permissionLevel ?? permissionLevel;
+  const localPermission = status?.localPermissionLevel ?? localPermissionLevel;
+  const currentPerm = channel === "web" ? webPermission : localPermission;
+  const webShellAuto = status?.shellAutoApprove ?? shellAutoApprove;
+  const localShellAuto = status?.localShellAutoApprove ?? localShellAutoApprove;
+  const currentShellAuto = channel === "web" ? webShellAuto : localShellAuto;
+  const webAutoStart = status?.autoStart ?? autoStart;
+  const studioAutoStart = status?.localAutoStart ?? localAutoStart;
+  const currentAutoStart = channel === "web" ? webAutoStart : studioAutoStart;
   const currentPresets = status?.presets ?? presets;
   const nodeHostname = tailscaleHostname.trim().toLowerCase();
   const invalidHostname = !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(nodeHostname);
@@ -232,14 +259,17 @@ export function GeminiWeb({
       fixedPort < 1 ||
       fixedPort > 65535);
 
-  const webRunning = status?.tunnel.mode === "tailscale";
+  const webRunning = Boolean(status && (status.webRunning ?? status.tunnel.mode === "tailscale"));
+  const webTunnel = webRunning ? status?.tunnel : null;
+  const webUrl = webRunning ? status?.mcpUrl : null;
   const localUrl = status?.localMcpUrl ?? (status?.tunnel.mode === "local" ? status.mcpUrl : null);
-  const localRunning = Boolean(localUrl);
+  const localRunning = status?.localRunning ?? Boolean(localUrl);
   const pendingOAuth = status?.pendingOAuth ?? [];
   const approvedClients = status?.approvedClients ?? [];
-  const pendingFiles = status?.pending ?? [];
-  const recentChanges = status?.recentChanges ?? [];
-  const logs = status?.logs ?? [];
+  const pendingFiles = (channel === "web" ? status?.pending : status?.localPending) ?? [];
+  const presetTasks = (channel === "web" ? status?.presetTasks : status?.localPresetTasks) ?? [];
+  const recentChanges = (channel === "web" ? status?.recentChanges : status?.localRecentChanges) ?? [];
+  const logs = (channel === "web" ? status?.logs : status?.localLogs) ?? [];
   const activity = [
     ...logs.flatMap((log, index) => isToolCallLog(log.message)
       ? [{ kind: "tool" as const, at: log.tsMs, log, index }]
@@ -247,85 +277,76 @@ export function GeminiWeb({
     ...recentChanges.map((change) => ({ kind: "change" as const, at: change.createdAtMs, change })),
   ].sort((a, b) => b.at - a.at);
 
-  function syncLocalStateFromStatus(snapshot: WebBridgeStatus) {
-    setFolder(snapshot.folder);
-    setRecentFolders(snapshot.recentFolders);
-    setRememberFolders(snapshot.rememberFolders);
-    setPermissionLevel(snapshot.permissionLevel);
-    setPresets(snapshot.presets ?? []);
-    setAutoStart(snapshot.autoStart ?? false);
+  function changePage(next: WebBridgePage) {
+    userSwitchedPage.current = true;
+    setExpandedApproval(null);
+    setExpandedChange(null);
+    setFullTextMode({});
+    setPage(next);
   }
 
-  async function startBridge(mode: TunnelMode) {
-    const targetFolder = selectedFolder.trim();
-    if (!targetFolder) {
+  async function startBridge(target: BridgeChannel) {
+    const targetFolder = target === "web" ? currentWebFolder : currentLocalFolder;
+    if (!targetFolder.trim()) {
       setActiveModal("projects");
       setMessage("请先选择一个工作目录", true);
       return;
     }
-    if (mode === "tailscale" && tailscaleEngine === "embedded" && invalidHostname) {
+    if (target === "web" && tailscaleEngine === "embedded" && invalidHostname) {
       setActiveModal("settings");
       setMessage("节点名称格式无效，请在设置中修改", true);
       return;
     }
-    if (invalidLocalPort) {
+    if (target === "local" && invalidLocalPort) {
       setActiveModal("settings");
       setMessage("本机端口格式无效，请在设置中修改", true);
       return;
     }
-    if (status) {
-      syncLocalStateFromStatus(status);
-      await invoke("gemini_web_stop");
-      setStatus(null);
+    if (target === "web" && webRunning) {
+      await invoke("gemini_web_stop", { channel: "web" });
       setStaticCreds(null);
     }
-    const authKey =
-      mode === "tailscale" && tailscaleEngine === "embedded"
-        ? tailscaleAuthKey.trim()
-        : "";
-    setTailscaleAuthKey("");
+
+    const authKey = target === "web" && tailscaleEngine === "embedded"
+      ? tailscaleAuthKey.trim()
+      : "";
+    if (target === "web") setTailscaleAuthKey("");
     await invoke("gemini_web_start", {
+      channel: target,
       config: {
-        folder: targetFolder,
-        tunnelMode: mode,
+        folder: currentWebFolder,
+        localFolder: currentLocalFolder,
+        tunnelMode: target === "web" ? "tailscale" : "local",
         tailscaleEngine,
         tailscaleHostname: nodeHostname,
         tailscaleAuthKey: authKey || null,
-        permissionLevel: currentPerm,
+        permissionLevel: webPermission,
+        localPermissionLevel: localPermission,
+        shellAutoApprove: webShellAuto,
+        localShellAutoApprove: localShellAuto,
         allowListFiles,
         wakeOnApproval,
-        autoStart: currentAutoStart,
+        autoStart: webAutoStart,
+        localAutoStart: studioAutoStart,
         rememberFolders: rememberSelectedFolders,
-        localPort: invalidLocalPort ? 38450 : fixedPort,
+        localPort: target === "local" ? fixedPort : undefined,
         extensionOrigin: extensionOrigin.trim() || null,
       },
     });
   }
 
-  async function stopBridge(noticeText = "已停止服务，所有待审请求与会话已作废。") {
-    if (status) {
-      syncLocalStateFromStatus(status);
-    }
-    await invoke("gemini_web_stop");
-    setStatus(null);
-    setStaticCreds(null);
-    setMessage(noticeText);
+  async function stopBridge(target: BridgeChannel) {
+    await invoke("gemini_web_stop", { channel: target });
+    if (target === "web") setStaticCreds(null);
+    setMessage(target === "web" ? "已停止 Web 桥接。" : "已停止 AI Studio 本机直连。");
   }
 
   async function selectFolder(target: string) {
-    if (status) {
-      const res = await invoke<string>("gemini_web_set_folder", { folder: target });
-      setFolder(target);
-      setMessage(res);
-    } else {
-      setFolder(target);
-      if (rememberSelectedFolders) {
-        setRecentFolders(
-          await invoke<string[]>("gemini_web_save_folder", { folder: target }),
-        );
-      }
-      setMessage(`已选择工作目录 ${target}`);
-    }
+    const message = await invoke<string>("gemini_web_set_folder", { folder: target, channel });
+    (channel === "web" ? setWebFolder : setLocalFolder)(target);
+    const saved = await invoke<SavedConfig>("gemini_web_load_config");
+    setRecentFolders(saved.recentFolders ?? []);
+    setMessage(message);
   }
 
   async function chooseOtherFolder() {
@@ -392,117 +413,34 @@ export function GeminiWeb({
 
   const webDotClass = !webRunning
     ? "status-unknown"
-    : status.tunnel.state === "ready"
+    : webTunnel?.state === "ready"
       ? "status-ready"
-      : status.tunnel.state === "error"
+      : webTunnel?.state === "error"
         ? "status-fault"
         : "status-starting";
 
   const webStatusTitle = !webRunning
-    ? localRunning
-      ? "Web 桥接未运行"
-      : "Web 桥接未启动"
-    : status.tunnel.state === "ready"
+    ? "Web 桥接未启动"
+    : webTunnel?.state === "ready"
       ? "Web 桥接已就绪"
-      : status.tunnel.state === "needs_login"
+      : webTunnel?.state === "needs_login"
         ? "需要登录 Tailscale"
-        : status.tunnel.state === "error"
+        : webTunnel?.state === "error"
           ? "Web 桥接连接异常"
-          : status.tunnel.state === "reconnecting"
+          : webTunnel?.state === "reconnecting"
             ? "正在重连隧道…"
             : "正在启动 Web 桥接…";
 
   const localDotClass = localRunning ? "status-ready" : "status-unknown";
 
-  return (
-    <main className="wb-shell" ref={mainRef}>
-      <header className="wb-nav-bar">
-        <nav className="wb-page-switch" aria-label="功能页面切换">
-          <button
-            type="button"
-            className={`wb-page-btn ${page === "web" ? "active" : ""}`}
-            aria-current={page === "web" ? "page" : undefined}
-            onClick={() => {
-              userSwitchedPage.current = true;
-              setPage("web");
-            }}
-          >
-            <span
-              className={`wb-page-dot ${webRunning ? webDotClass : ""}`}
-              aria-hidden="true"
-            />
-            <span>Web 桥接</span>
-          </button>
-          <button
-            type="button"
-            className={`wb-page-btn ${page === "aistudio" ? "active" : ""}`}
-            aria-current={page === "aistudio" ? "page" : undefined}
-            onClick={() => {
-              userSwitchedPage.current = true;
-              setPage("aistudio");
-            }}
-          >
-            <span
-              className={`wb-page-dot ${localRunning ? "status-ready" : ""}`}
-              aria-hidden="true"
-            />
-            <span>AI Studio</span>
-          </button>
-        </nav>
-
-        <div className="top-actions">
-          <button
-            type="button"
-            className="ghost wb-nav-action"
-            onClick={() => setActiveModal("settings")}
-          >
-            设置
-          </button>
-          <button
-            type="button"
-            className="ghost wb-nav-action"
-            onClick={() => setActiveModal("diagnostics")}
-          >
-            诊断
-          </button>
-        </div>
-      </header>
-
-      <section className="wb-workspace-bar" aria-label="当前工作目录">
-        <div className="wb-workspace-line">
-          <span
-            className={`wb-workspace-path ${selectedFolder ? "" : "wb-muted"}`}
-            title={selectedFolder || undefined}
-          >
-            {selectedFolder || "尚未选择工作目录"}
-          </span>
-          <span className="wb-workspace-sep" aria-hidden="true">
-            ·
-          </span>
-          <span className="wb-workspace-perm">
-            {shortPermissionLabels[currentPerm]}
-          </span>
-        </div>
-        <button
-          type="button"
-          className="ghost wb-nav-action"
-          disabled={busy}
-          onClick={() => setActiveModal("projects")}
-        >
-          切换
-        </button>
-      </section>
-
-      {statusUnavailable && !activeModal && (
-        <p className="wb-detail" role="status">暂时无法确认本地桥接状态，正在重试查询。</p>
-      )}
-
-      {(status?.presetTasks?.length ?? 0) > 0 && (
+  const approvalsAndTasks = (
+    <>
+      {presetTasks.length > 0 && (
         <section className="wb-card" aria-label="工程任务">
           <div className="wb-card-top">
-            <h3 className="wb-card-title">工程任务（{status?.presetTasks?.length}）</h3>
+            <h3 className="wb-card-title">工程任务（{presetTasks.length}）</h3>
           </div>
-          {status?.presetTasks?.map((task) => (
+          {presetTasks.map((task) => (
             <div className="wb-folder-row" key={task.task_id}>
               <div>
                 <strong>{task.preset}</strong>
@@ -518,7 +456,7 @@ export function GeminiWeb({
               {!task.terminal && (
                 <button type="button" className="secondary wb-btn-sm" disabled={busy || task.cancellation_requested}
                   onClick={() => void run(async () => {
-                    await invoke("gemini_web_cancel_preset_task", { taskId: task.task_id });
+                    await invoke("gemini_web_cancel_preset_task", { taskId: task.task_id, channel });
                     setMessage("已请求取消任务");
                   })}>取消任务</button>
               )}
@@ -527,7 +465,7 @@ export function GeminiWeb({
         </section>
       )}
 
-      {pendingOAuth.length > 0 && (
+      {channel === "web" && pendingOAuth.length > 0 && (
         <section className="wb-urgent-section" aria-label="待确认的 OAuth 登录">
           <div className="wb-section-head">
             <h3>待你确认的 OAuth 登录（{pendingOAuth.length}）</h3>
@@ -593,9 +531,13 @@ export function GeminiWeb({
       )}
 
       {pendingFiles.length > 0 && (
-        <section className="wb-urgent-section" aria-label="待确认的文件操作">
+        <section className="wb-urgent-section" aria-label="待确认的操作">
           <div className="wb-section-head">
-            <h3>待你确认的文件操作（{pendingFiles.length}）</h3>
+            <h3>
+              {pendingFiles.some((p) => p.action === "shell")
+                ? `待你确认的操作（${pendingFiles.length}）`
+                : `待你确认的文件操作（${pendingFiles.length}）`}
+            </h3>
             <div className="inline-actions">
               <button
                 className="secondary wb-mini-btn"
@@ -606,6 +548,7 @@ export function GeminiWeb({
                     setMessage(
                       await invoke<string>("gemini_web_review_all", {
                         approve: false,
+                        channel,
                       }),
                     ),
                   )
@@ -613,26 +556,30 @@ export function GeminiWeb({
               >
                 全部拒绝
               </button>
-              <button
-                className="primary wb-mini-btn"
-                type="button"
-                disabled={busy}
-                onClick={() =>
-                  void run(async () =>
-                    setMessage(
-                      await invoke<string>("gemini_web_review_all", {
-                        approve: true,
-                      }),
-                    ),
-                  )
-                }
-              >
-                全部批准
-              </button>
+              {pendingFiles.some((p) => p.action !== "shell") && (
+                <button
+                  className="primary wb-mini-btn"
+                  type="button"
+                  disabled={busy}
+                  onClick={() =>
+                    void run(async () =>
+                      setMessage(
+                        await invoke<string>("gemini_web_review_all", {
+                          approve: true,
+                          channel,
+                        }),
+                      ),
+                    )
+                  }
+                >
+                  全部批准
+                </button>
+              )}
             </div>
           </div>
           {pendingFiles.map((p) => {
-            const isOpen = expandedApproval === p.id;
+            const isOpen =
+              expandedApproval === p.id || (expandedApproval === null && p.action === "shell");
             const showFull = Boolean(fullTextMode[p.id]);
             const diffRows =
               isOpen && p.action === "replace" && p.before !== null && p.after !== null
@@ -649,7 +596,9 @@ export function GeminiWeb({
                     <span className={`wb-action-tag wb-action-${p.action}`}>
                       {actionLabels[p.action]}
                     </span>
-                    <code className="wb-ticket-path">{p.path}</code>
+                    <code className="wb-ticket-path">
+                      {p.action === "shell" ? `目录: ${p.path}` : p.path}
+                    </code>
                   </button>
                   <span className="wb-countdown">
                     {formatRemaining(p.expiresAtMs, nowMs)}
@@ -724,7 +673,11 @@ export function GeminiWeb({
                         )}
                         {p.after !== null && (
                           <>
-                            <p className="wb-pre-label">将写入的文本</p>
+                            <p className="wb-pre-label">
+                              {p.action === "shell"
+                                ? `将在工作区子目录 ${p.path} 执行的 PowerShell 命令`
+                                : "将写入的文本"}
+                            </p>
                             <pre className="wb-pre">{p.after}</pre>
                           </>
                         )}
@@ -742,6 +695,7 @@ export function GeminiWeb({
                               await invoke<string>("gemini_web_review", {
                                 id: p.id,
                                 approve: false,
+                                channel,
                               }),
                             ),
                           )
@@ -759,12 +713,15 @@ export function GeminiWeb({
                               await invoke<string>("gemini_web_review", {
                                 id: p.id,
                                 approve: true,
+                                channel,
                               }),
                             ),
                           )
                         }
                       >
-                        确认{p.action === "read" ? "分享" : "写入"}
+                        {p.action === "shell"
+                          ? "批准执行"
+                          : `确认${p.action === "read" ? "分享" : "写入"}`}
                       </button>
                     </div>
                   </div>
@@ -775,8 +732,224 @@ export function GeminiWeb({
         </section>
       )}
 
+    </>
+  );
+
+  const activityFeed = (
+    <section className="wb-feed-section" aria-label="运行活动与文件变更">
+      <div className="wb-feed-toolbar">
+        <h2>实时流水</h2>
+      </div>
+      <div className="wb-activity-list" role="log" aria-label="工具调用与文件变更">
+        {activity.length === 0 ? (
+          <p className="wb-empty-note">暂无工具调用或文件变更。</p>
+        ) : activity.map((entry) => {
+          if (entry.kind === "tool") {
+            const parsed = parseActivityLog(entry.log.message);
+            return (
+              <div className="wb-activity-row" key={`tool-${entry.at}-${entry.index}`}>
+                <time className="wb-act-time">{formatLogTime(entry.at)}</time>
+                <span className="wb-act-kind">{parsed.action}</span>
+                <span className="wb-act-detail" title={entry.log.message}>{parsed.detail}</span>
+                <span className={`wb-act-outcome wb-act-${parsed.outcome}`}>{parsed.statusLabel}</span>
+              </div>
+            );
+          }
+          const chg = entry.change;
+          const openDiff = expandedChange === chg.id;
+          const rows = openDiff
+            ? collapseDiffContext(
+                computeLineDiff(chg.before ?? "", chg.after),
+              )
+            : null;
+          const tagKind =
+            chg.action === "create"
+              ? "create"
+              : chg.action === "delete"
+                ? "delete"
+                : "replace";
+          return (
+            <div className="wb-change-item" key={chg.id}>
+              <div className="wb-change-row">
+                <span className="wb-act-time">
+                  {formatLogTime(chg.createdAtMs, false)}
+                </span>
+                <button
+                  type="button"
+                  className="wb-ticket-toggle"
+                  aria-expanded={openDiff}
+                  onClick={() =>
+                    setExpandedChange(openDiff ? null : chg.id)
+                  }
+                >
+                  <span
+                    className={`wb-action-tag wb-action-${tagKind}`}
+                  >
+                    {actionLabels[chg.action]}
+                  </span>
+                  <code className="wb-ticket-path">{chg.path}</code>
+                </button>
+                {chg.reverted ? (
+                  <span className="wb-reverted-tag">已撤销</span>
+                ) : (
+                  <button
+                    type="button"
+                    className="secondary wb-mini-btn"
+                    disabled={busy}
+                    onClick={() =>
+                      void run(async () =>
+                        setMessage(
+                          await invoke<string>(
+                            "gemini_web_revert_change",
+                            { id: chg.id, channel },
+                          ),
+                        ),
+                      )
+                    }
+                  >
+                    撤销
+                  </button>
+                )}
+              </div>
+              {rows && (
+                <div className="wb-ticket-body">
+                  <div className="wb-diff-view">
+                    {rows.map((row, idx) =>
+                      row.kind === "hunk" ? (
+                        <div className="wb-diff-hunk" key={`ch-${idx}`}>
+                          ⋯ 省略 {row.omitted} 行未变更内容 ⋯
+                        </div>
+                      ) : (
+                        <div
+                          className={`wb-diff-line wb-diff-${row.kind}`}
+                          key={`cl-${idx}`}
+                        >
+                          <span className="wb-diff-ln">
+                            {row.oldLine ?? ""}
+                          </span>
+                          <span className="wb-diff-ln">
+                            {row.newLine ?? ""}
+                          </span>
+                          <span className="wb-diff-sign">
+                            {row.kind === "add"
+                              ? "+"
+                              : row.kind === "del"
+                                ? "-"
+                                : " "}
+                          </span>
+                          <span className="wb-diff-text">{row.text}</span>
+                        </div>
+                      ),
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+
+  return (
+    <main className="wb-shell" ref={mainRef}>
+      <header className="wb-nav-bar">
+        <nav className="wb-page-switch" aria-label="功能页面切换">
+          <button
+            type="button"
+            className={`wb-page-btn ${page === "web" ? "active" : ""}`}
+            aria-current={page === "web" ? "page" : undefined}
+            onClick={() => changePage("web")}
+          >
+            <span
+              className={`wb-page-dot ${webRunning ? webDotClass : ""}`}
+              aria-hidden="true"
+            />
+            <span>Web 桥接</span>
+            {page === "aistudio" && webPendingCount > 0 && (
+              <span className="wb-page-badge" aria-label={`${webPendingCount} 项待审批`}>{webPendingCount}</span>
+            )}
+          </button>
+          <button
+            type="button"
+            className={`wb-page-btn ${page === "aistudio" ? "active" : ""}`}
+            aria-current={page === "aistudio" ? "page" : undefined}
+            onClick={() => changePage("aistudio")}
+          >
+            <span
+              className={`wb-page-dot ${localRunning ? "status-ready" : ""}`}
+              aria-hidden="true"
+            />
+            <span>AI Studio</span>
+            {page === "web" && localPendingCount > 0 && (
+              <span className="wb-page-badge" aria-label={`${localPendingCount} 项待审批`}>{localPendingCount}</span>
+            )}
+          </button>
+        </nav>
+
+        <div className="top-actions">
+          <button
+            type="button"
+            className="ghost wb-nav-action"
+            onClick={() => setActiveModal("settings")}
+          >
+            设置
+          </button>
+          <button
+            type="button"
+            className="ghost wb-nav-action"
+            onClick={() => setActiveModal("diagnostics")}
+          >
+            诊断
+          </button>
+        </div>
+      </header>
+
+      <section className="wb-workspace-bar" aria-label={`${channelLabel} 工作目录`}>
+        <div className="wb-workspace-line">
+          <span className="wb-muted wb-small">{channelLabel} 工作目录</span>
+          <span
+            className={`wb-workspace-path ${selectedFolder ? "" : "wb-muted"}`}
+            title={selectedFolder || undefined}
+          >
+            {selectedFolder || "尚未选择工作目录"}
+          </span>
+          <span className="wb-workspace-sep" aria-hidden="true">
+            ·
+          </span>
+          <span className="wb-workspace-perm">
+            {shortPermissionLabels[currentPerm]}
+          </span>
+          <span className="wb-workspace-sep" aria-hidden="true">
+            ·
+          </span>
+          <span className="wb-workspace-perm">
+            自启:{currentAutoStart ? "开" : "关"}
+          </span>
+          <span className="wb-workspace-sep" aria-hidden="true">
+            ·
+          </span>
+          <span className="wb-workspace-perm">
+            免审批:{currentShellAuto ? "开" : "关"}
+          </span>
+        </div>
+        <button
+          type="button"
+          className="ghost wb-nav-action"
+          disabled={busy}
+          onClick={() => setActiveModal("projects")}
+        >
+          切换
+        </button>
+      </section>
+
+      {statusUnavailable && !activeModal && (
+        <p className="wb-detail" role="status">暂时无法确认本地桥接状态，正在重试查询。</p>
+      )}
+
       {page === "web" ? (
         <div className="wb-page-body">
+          {approvalsAndTasks}
           <div className="wb-status-hero">
             <div className="wb-status-hero-left">
               <span
@@ -784,38 +957,33 @@ export function GeminiWeb({
                 aria-hidden="true"
               />
               <span className="wb-status-title">{webStatusTitle}</span>
-              {localRunning && (
-                <span className="wb-muted wb-small">
-                  （AI Studio 本机直连已运行）
-                </span>
-              )}
             </div>
             <div className="inline-actions wb-service-controls">
-              {webRunning && status.mcpUrl && (
-                <button type="button" className="secondary wb-btn-sm" title={status.mcpUrl}
-                  onClick={() => void copyConnection(status.mcpUrl!)}>
+              {webUrl && (
+                <button type="button" className="secondary wb-btn-sm" title={webUrl}
+                  onClick={() => void copyConnection(webUrl)}>
                   {copiedUrl ? "已复制地址" : "复制 MCP 地址"}
                 </button>
               )}
               {webRunning ? (
                 <button type="button" className="secondary service-stop wb-btn-sm" disabled={busy}
-                  onClick={() => void run(() => stopBridge())}>停止全部</button>
+                  onClick={() => void run(() => stopBridge("web"))}>停止 Web 桥接</button>
               ) : (
                 <button type="button" className="primary wb-btn-sm"
                   disabled={busy || (tailscaleEngine === "embedded" && invalidHostname)}
-                  onClick={() => void run(() => startBridge("tailscale"))}>
-                  {localRunning ? "切换并启动 Web 桥接（双端）" : "启动 Web 桥接（双端）"}
+                  onClick={() => void run(() => startBridge("web"))}>
+                  启动 Web 桥接
                 </button>
               )}
             </div>
           </div>
 
           {webRunning &&
-            status.tunnel.state === "needs_login" &&
-            status.tunnel.authUrl && (
+            webTunnel?.state === "needs_login" &&
+            webTunnel.authUrl && (
               <div className="wb-notice-banner">
                 <span>
-                  {status.tunnel.detail || "需要在浏览器完成 Tailscale 节点登录"}
+                  {webTunnel.detail || "需要在浏览器完成 Tailscale 节点登录"}
                 </span>
                 <div className="inline-actions">
                   <button
@@ -825,7 +993,7 @@ export function GeminiWeb({
                     onClick={() =>
                       void run(() =>
                         invoke<void>("gemini_web_open_url", {
-                          url: status.tunnel.authUrl,
+                          url: webTunnel.authUrl,
                         }),
                       )
                     }
@@ -835,7 +1003,7 @@ export function GeminiWeb({
                   <button
                     type="button"
                     className="secondary wb-btn-sm"
-                    onClick={() => void copyText(status.tunnel.authUrl!)}
+                    onClick={() => void copyText(webTunnel.authUrl!)}
                   >
                     {copiedUrl ? "已复制" : "复制登录链接"}
                   </button>
@@ -843,15 +1011,15 @@ export function GeminiWeb({
               </div>
             )}
 
-          {webRunning && status.tunnel.state === "reconnecting" && (
-            <p className="wb-detail" role="status">{status.tunnel.detail || "正在重连 Tailscale 隧道"}</p>
+          {webRunning && webTunnel?.state === "reconnecting" && (
+            <p className="wb-detail" role="status">{webTunnel.detail || "正在重连 Tailscale 隧道"}</p>
           )}
 
-          {webRunning && status.tunnel.state === "error" && (
+          {webRunning && webTunnel?.state === "error" && (
             <div className="fault-banner" role="alert">
               <div>
                 <strong>连接异常</strong>
-                <p>{status.tunnel.detail || "Tailscale Funnel 启动失败"}</p>
+                <p>{webTunnel.detail || "Tailscale Funnel 启动失败"}</p>
               </div>
               <button
                 type="button"
@@ -863,192 +1031,41 @@ export function GeminiWeb({
             </div>
           )}
 
-          {webRunning ? (
-            <section className="wb-feed-section" aria-label="运行活动与文件变更">
-              <div className="wb-feed-toolbar">
-                <h2>实时流水</h2>
-              </div>
-              <div className="wb-activity-list" role="log" aria-label="工具调用与文件变更">
-                {activity.length === 0 ? (
-                  <p className="wb-empty-note">从 Gemini 网页调用工具后，操作和文件变更会显示在这里。</p>
-                ) : activity.map((entry) => {
-                  if (entry.kind === "tool") {
-                    const parsed = parseActivityLog(entry.log.message);
-                    return (
-                      <div className="wb-activity-row" key={`tool-${entry.at}-${entry.index}`}>
-                        <time className="wb-act-time">{formatLogTime(entry.at)}</time>
-                        <span className="wb-act-kind">{parsed.action}</span>
-                        <span className="wb-act-detail" title={entry.log.message}>{parsed.detail}</span>
-                        <span className={`wb-act-outcome wb-act-${parsed.outcome}`}>{parsed.statusLabel}</span>
-                      </div>
-                    );
-                  }
-                  const chg = entry.change;
-                  const openDiff = expandedChange === chg.id;
-                  const rows = openDiff
-                    ? collapseDiffContext(
-                        computeLineDiff(chg.before ?? "", chg.after),
-                      )
-                    : null;
-                  const tagKind =
-                    chg.action === "create"
-                      ? "create"
-                      : chg.action === "delete"
-                        ? "delete"
-                        : "replace";
-                  return (
-                    <div className="wb-change-item" key={chg.id}>
-                      <div className="wb-change-row">
-                        <span className="wb-act-time">
-                          {formatLogTime(chg.createdAtMs, false)}
-                        </span>
-                        <button
-                          type="button"
-                          className="wb-ticket-toggle"
-                          aria-expanded={openDiff}
-                          onClick={() =>
-                            setExpandedChange(openDiff ? null : chg.id)
-                          }
-                        >
-                          <span
-                            className={`wb-action-tag wb-action-${tagKind}`}
-                          >
-                            {actionLabels[chg.action]}
-                          </span>
-                          <code className="wb-ticket-path">{chg.path}</code>
-                        </button>
-                        {chg.reverted ? (
-                          <span className="wb-reverted-tag">已撤销</span>
-                        ) : (
-                          <button
-                            type="button"
-                            className="secondary wb-mini-btn"
-                            disabled={busy}
-                            onClick={() =>
-                              void run(async () =>
-                                setMessage(
-                                  await invoke<string>(
-                                    "gemini_web_revert_change",
-                                    { id: chg.id },
-                                  ),
-                                ),
-                              )
-                            }
-                          >
-                            撤销
-                          </button>
-                        )}
-                      </div>
-                      {rows && (
-                        <div className="wb-ticket-body">
-                          <div className="wb-diff-view">
-                            {rows.map((row, idx) =>
-                              row.kind === "hunk" ? (
-                                <div className="wb-diff-hunk" key={`ch-${idx}`}>
-                                  ⋯ 省略 {row.omitted} 行未变更内容 ⋯
-                                </div>
-                              ) : (
-                                <div
-                                  className={`wb-diff-line wb-diff-${row.kind}`}
-                                  key={`cl-${idx}`}
-                                >
-                                  <span className="wb-diff-ln">
-                                    {row.oldLine ?? ""}
-                                  </span>
-                                  <span className="wb-diff-ln">
-                                    {row.newLine ?? ""}
-                                  </span>
-                                  <span className="wb-diff-sign">
-                                    {row.kind === "add"
-                                      ? "+"
-                                      : row.kind === "del"
-                                        ? "-"
-                                        : " "}
-                                  </span>
-                                  <span className="wb-diff-text">{row.text}</span>
-                                </div>
-                              ),
-                            )}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-          ) : (
-            <p className="wb-empty-note">
-              {localRunning
-                ? "当前正在运行 AI Studio 本机直连。启动 Web 桥接时会停止该连接。"
-                : "启动后即可复制公网 MCP 地址，并在这里查看工具调用。"}
-            </p>
-          )}
+          {activityFeed}
         </div>
       ) : (
-        <div className="wb-page-body wb-aistudio-page">
-          <section className="wb-card wb-ai-card" aria-label="打包项目上下文">
-            <div className="wb-card-top">
-              <div>
-                <h3 className="wb-card-title">打包项目上下文</h3>
-                <p className="wb-detail">
-                  离线导出工作区代码为 Markdown，粘贴或上传至 Google AI Studio；「速览」可贴入 System Instructions。
-                </p>
-              </div>
-            </div>
-
-            {selectedFolder ? (
-              <WorkspaceContext key={selectedFolder} folder={selectedFolder} />
-            ) : (
-              <div className="wb-empty-inline">
-                <span className="wb-muted wb-small">请先选择工作目录后再打包上下文。</span>
-                <button
-                  type="button"
-                  className="secondary wb-btn-sm"
-                  onClick={() => setActiveModal("projects")}
-                >
-                  选择工作目录
-                </button>
-              </div>
-            )}
-          </section>
-
-          <details className="wb-card wb-ai-card wb-local-details" open={localRunning || undefined}>
-            <summary className="wb-card-top">
-              <div className="wb-status-hero-left">
-                <span
-                  className={`service-status-dot ${localDotClass}`}
-                  aria-hidden="true"
-                />
-                <div>
-                  <span className="wb-card-title">浏览器扩展本机直连</span>
-                  <span className="wb-detail">
-                    仅监听本机回环（Streamable HTTP），供 AI Studio 浏览器扩展调用本地文件工具，不暴露公网。
-                  </span>
-                </div>
-              </div>
-              <span className="wb-pill-neutral">
-                {localRunning ? "已运行" : webRunning ? "Web 桥接运行中" : "未启动"}
+        <div className="wb-page-body">
+          {approvalsAndTasks}
+          <div className="wb-status-hero">
+            <div className="wb-status-hero-left">
+              <span
+                className={`service-status-dot ${localDotClass}`}
+                aria-hidden="true"
+              />
+              <span className="wb-status-title">
+                {localRunning ? "AI Studio 本机直连已就绪" : "AI Studio 本机直连未启动"}
               </span>
-            </summary>
-
-            {localRunning && status ? (
-              <div className="wb-local-panel">
-                <div className="wb-local-endpoint">
-                  <span className="wb-muted wb-small">本机地址</span>
-                  <code className="wb-url-code">
-                    {localUrl}
-                  </code>
-                </div>
-                <div className="wb-folder-row">
+              <code
+                className="wb-status-sub"
+                title={localRunning && localUrl ? localUrl : undefined}
+              >
+                {localRunning && localUrl
+                  ? localUrl
+                  : `127.0.0.1:${localPort.trim() || "自动分配"}`}
+              </code>
+            </div>
+            <div className="inline-actions wb-service-controls">
+              {localRunning ? (
+                <>
                   {localUrl && (
                     <>
                       <button
                         type="button"
-                        className="primary wb-btn-sm"
+                        className="secondary wb-btn-sm"
+                        title={localUrl}
                         onClick={() => void copyConnection(localUrl!)}
                       >
-                        {copiedUrl ? "已复制" : "复制扩展连接地址"}
+                        {copiedUrl ? "已复制地址" : "复制扩展连接地址"}
                       </button>
                       <button
                         type="button"
@@ -1063,51 +1080,46 @@ export function GeminiWeb({
                     type="button"
                     className="secondary service-stop wb-btn-sm"
                     disabled={busy}
-                    onClick={() =>
-                      void run(() => stopBridge(webRunning ? "已停止 Web 与 AI Studio 桥接。" : "已停止 AI Studio 本机直连。"))
-                    }
+                    onClick={() => void run(() => stopBridge("local"))}
                   >
-                    {webRunning ? "停止全部" : "停止直连"}
+                    停止直连
                   </button>
-                </div>
-              </div>
-            ) : (
-              <div className="wb-local-panel">
-                <div className="wb-local-endpoint">
-                  <span className="wb-muted wb-small">
-                    监听端口：
-                    <code>
-                      127.0.0.1:{localPort.trim() || "自动分配"}
-                    </code>
-                    {extensionOrigin.trim() ? ` · Origin ${extensionOrigin.trim()}` : ""}
-                  </span>
-                </div>
-                <div className="wb-folder-row">
-                  <button
-                    type="button"
-                    className="primary wb-btn-sm"
-                    disabled={busy || !selectedFolder || invalidLocalPort}
-                    onClick={() => void run(() => startBridge("local"))}
-                  >
-                    {webRunning ? "切换为本机直连" : "启动本机直连"}
-                  </button>
-                  <button
-                    type="button"
-                    className="secondary wb-btn-sm"
-                    disabled={busy}
-                    onClick={() => setActiveModal("settings")}
-                  >
-                    端口与扩展设置
-                  </button>
-                </div>
-              </div>
-            )}
-          </details>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className="primary wb-btn-sm"
+                  disabled={busy || !selectedFolder || invalidLocalPort}
+                  onClick={() => void run(() => startBridge("local"))}
+                >
+                  启动本机直连
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="wb-context-strip" aria-label="打包项目上下文">
+            <div className="wb-context-strip-left">
+              <span className="wb-context-strip-title">打包项目上下文</span>
+              <span className="wb-muted wb-small">导出 Markdown / 工作区速览</span>
+            </div>
+            <button
+              type="button"
+              className="secondary wb-btn-sm"
+              disabled={busy}
+              onClick={() => setActiveModal("context")}
+            >
+              打包上下文
+            </button>
+          </div>
+
+          {activityFeed}
         </div>
       )}
 
       {activeModal === "projects" && (
         <ProjectSwitcherModal
+          channel={channel}
           currentFolder={selectedFolder}
           savedFolders={savedFolders}
           rememberFolders={rememberSelectedFolders}
@@ -1132,13 +1144,14 @@ export function GeminiWeb({
 
       {activeModal === "settings" && (
         <WebBridgeSettingsModal
-          isRunning={Boolean(status)}
+          isRunning={channel === "web" ? webRunning : localRunning}
           page={page}
           webRunning={webRunning}
-          onRestartWeb={() => void run(() => startBridge("tailscale"))}
+          onRestartWeb={() => void run(() => startBridge("web"))}
           localRunning={localRunning}
           busy={busy}
           permissionLevel={currentPerm}
+          shellAutoApprove={currentShellAuto}
           allowListFiles={allowListFiles}
           wakeOnApproval={wakeOnApproval}
           autoStart={currentAutoStart}
@@ -1153,13 +1166,16 @@ export function GeminiWeb({
           approvedClients={approvedClients}
           staticCreds={staticCreds}
           onChangePermission={(lvl) => {
-            if (!status) {
-              setPermissionLevel(lvl);
-              return;
-            }
             void run(async () => {
-              const message = await invoke<string>("gemini_web_set_permission", { permissionLevel: lvl });
-              setPermissionLevel(lvl);
+              const message = await invoke<string>("gemini_web_set_permission", { permissionLevel: lvl, channel });
+              (channel === "web" ? setPermissionLevel : setLocalPermissionLevel)(lvl);
+              setMessage(message);
+            });
+          }}
+          onChangeShellAutoApprove={(enabled) => {
+            void run(async () => {
+              const message = await invoke<string>("gemini_web_set_shell_auto_approve", { enabled, channel });
+              (channel === "web" ? setShellAutoApprove : setLocalShellAutoApprove)(enabled);
               setMessage(message);
             });
           }}
@@ -1167,8 +1183,8 @@ export function GeminiWeb({
           onChangeWakeOnApproval={setWakeOnApproval}
           onChangeAutoStart={(enabled) => {
             void run(async () => {
-              const message = await invoke<string>("gemini_web_set_auto_start", { enabled });
-              setAutoStart(enabled);
+              const message = await invoke<string>("gemini_web_set_auto_start", { enabled, channel });
+              (channel === "web" ? setAutoStart : setLocalAutoStart)(enabled);
               setMessage(message);
             });
           }}
@@ -1180,8 +1196,8 @@ export function GeminiWeb({
           onChangeTailscaleAuthKey={setTailscaleAuthKey}
           onResetTailscale={() =>
             void run(async () => {
-              if (status) {
-                await stopBridge();
+              if (webRunning) {
+                await stopBridge("web");
               }
               const removed = await invoke<boolean>("gemini_web_tailscale_reset");
               setMessage(
@@ -1219,16 +1235,28 @@ export function GeminiWeb({
         <WebBridgeDiagnosticsModal
           status={status}
           idleLogs={idleLogs}
+          localIdleLogs={localIdleLogs}
           statusUnavailable={statusUnavailable}
           busy={busy}
           copiedUrl={copiedUrl}
           onCopyEndpoint={(url, tokenOnly) => void copyConnection(url, tokenOnly)}
-          onClearLogs={() =>
+          onClearLogs={(target) =>
             void run(async () => {
-              await invoke("gemini_web_clear_logs");
+              for (const channel of target === "all" ? ["web", "local"] : [target]) {
+                await invoke("gemini_web_clear_logs", { channel });
+              }
             })
           }
           notice={toast}
+          onClose={() => setActiveModal(null)}
+        />
+      )}
+
+      {activeModal === "context" && (
+        <WorkspaceContext
+          key={currentLocalFolder || "__empty__"}
+          folder={currentLocalFolder}
+          onChooseFolder={() => setActiveModal("projects")}
           onClose={() => setActiveModal(null)}
         />
       )}

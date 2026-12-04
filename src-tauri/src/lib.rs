@@ -45,6 +45,7 @@ macro_rules! localbridge_invoke_handler {
             web_bridge::gemini_web_tailscale_reset,
             web_bridge::gemini_web_review,
             web_bridge::gemini_web_set_permission,
+            web_bridge::gemini_web_set_shell_auto_approve,
             web_bridge::gemini_web_review_all,
             web_bridge::gemini_web_revert_change,
             web_bridge::gemini_web_oauth_decide,

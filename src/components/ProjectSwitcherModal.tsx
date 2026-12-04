@@ -1,6 +1,9 @@
 import { WebBridgeDialog, type WebBridgeNotice } from "./WebBridgeDialog";
 
+import type { BridgeChannel } from "./webBridgeTypes";
+
 type Props = {
+  channel: BridgeChannel;
   currentFolder: string;
   savedFolders: string[];
   rememberFolders: boolean;
@@ -15,6 +18,7 @@ type Props = {
 };
 
 export function ProjectSwitcherModal({
+  channel,
   currentFolder,
   savedFolders,
   rememberFolders,
@@ -32,7 +36,7 @@ export function ProjectSwitcherModal({
     savedFolders.some((item) => item.toLowerCase() === currentFolder.toLowerCase());
 
   return (
-    <WebBridgeDialog title="切换项目" titleId="wb-projects-title" variant="dialog" notice={notice} onClose={onClose}>
+    <WebBridgeDialog title={channel === "web" ? "切换 Web 工作目录" : "切换 AI Studio 工作目录"} titleId="wb-projects-title" variant="dialog" notice={notice} onClose={onClose}>
         {currentFolder && !currentInSaved && (
           <div className="project-list" style={{ marginTop: 0, marginBottom: 8 }}>
             <div className="project-item">

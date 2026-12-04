@@ -2,11 +2,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, VecDeque},
+    ffi::OsString,
     fs,
     io::Read,
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}},
+    sync::{Arc, Mutex, OnceLock, atomic::{AtomicBool, Ordering}},
     thread,
     time::{Duration, Instant},
 };
@@ -23,6 +24,8 @@ use super::{
 };
 
 pub(crate) const LIMIT: usize = 256 * 1024;
+const LARGE_SLICE_READ_LIMIT: usize = 2 * 1024 * 1024;
+const MAX_EDIT_FILE_BYTES: usize = 512 * 1024;
 pub(crate) const TTL: Duration = Duration::from_secs(600);
 pub(crate) const SESSION_TTL_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 const SESSION_TOUCH_PERSIST_MS: u64 = 60_000;
@@ -38,6 +41,12 @@ const MAX_BATCH_EDITS: usize = 50;
 const MAX_PRESETS: usize = 32;
 const PRESET_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_PRESET_OUTPUT_BYTES: usize = 16 * 1024;
+const MAX_SHELL_COMMAND_BYTES: usize = 4096;
+const MAX_SHELL_OUTPUT_BYTES: usize = 12 * 1024;
+const MAX_CONCURRENT_SHELL_COMMANDS: usize = 2;
+const DEFAULT_SHELL_TIMEOUT_SECS: u64 = 60;
+const MIN_SHELL_TIMEOUT_SECS: u64 = 5;
+const MAX_SHELL_TIMEOUT_SECS: u64 = 120;
 const GIT_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_GIT_OUTPUT_BYTES: usize = 24 * 1024;
 const MAX_FIND_RESULTS: usize = 200;
@@ -103,6 +112,7 @@ pub(crate) struct Ticket {
     issued: Instant,
     pub(crate) preview: Preview,
     sha: Option<String>,
+    shell: Option<ShellCommand>,
     pub(crate) result: Option<Value>,
 }
 
@@ -192,13 +202,50 @@ pub(crate) fn validate_presets(raw: Vec<PresetCommand>) -> Result<Vec<PresetComm
     Ok(cleaned)
 }
 
+pub(crate) struct ShellConcurrencyGate {
+    active: Mutex<usize>,
+    limit: usize,
+}
+
+pub(crate) struct ShellSlotGuard<'a> {
+    gate: &'a ShellConcurrencyGate,
+}
+
+impl ShellConcurrencyGate {
+    pub(crate) fn new(limit: usize) -> Self {
+        Self {
+            active: Mutex::new(0),
+            limit: limit.max(1),
+        }
+    }
+
+    pub(crate) fn try_acquire(&self) -> Option<ShellSlotGuard<'_>> {
+        let mut active = self.active.lock().ok()?;
+        if *active >= self.limit {
+            return None;
+        }
+        *active += 1;
+        Some(ShellSlotGuard { gate: self })
+    }
+}
+
+impl Drop for ShellSlotGuard<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut active) = self.gate.active.lock() {
+            *active = active.saturating_sub(1);
+        }
+    }
+}
+
 pub(crate) struct Gateway {
     pub(crate) fs: FilesystemService,
     pub(crate) permission: PermissionLevel,
     pub(crate) allow_list_files: bool,
+    pub(crate) shell_auto_approve: bool,
     workspace_root: Option<PathBuf>,
-    workspace_cancelled: Arc<AtomicBool>,
-    preset_slot: Arc<Mutex<()>>,
+    pub(super) workspace_cancelled: Arc<AtomicBool>,
+    pub(super) preset_slot: Arc<Mutex<()>>,
+    pub(super) shell_slots: Arc<ShellConcurrencyGate>,
     pub(super) preset_tasks: PresetTasks,
     pub(crate) presets: Vec<PresetCommand>,
     sessions: BTreeMap<String, Session>,
@@ -255,6 +302,36 @@ struct OutlineArgs {
 #[serde(deny_unknown_fields)]
 struct RunPresetArgs {
     name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RunPowershellArgs {
+    command: String,
+    #[serde(default)]
+    cwd: Option<String>,
+    #[serde(default)]
+    timeout_sec: Option<u64>,
+}
+
+#[derive(Clone)]
+pub(crate) struct ShellCommand {
+    pub(crate) command: String,
+    pub(crate) cwd_display: String,
+    pub(crate) cwd_path: PathBuf,
+    pub(crate) timeout: Duration,
+}
+
+pub(crate) struct ApprovedShellJob {
+    pub(crate) id: String,
+    pub(crate) shell: ShellCommand,
+    pub(crate) cancelled: Arc<AtomicBool>,
+    pub(crate) slots: Arc<ShellConcurrencyGate>,
+}
+
+pub(crate) enum ReviewOutcome {
+    Immediate(&'static str),
+    RunShell(ApprovedShellJob),
 }
 
 #[derive(Deserialize)]
@@ -449,11 +526,15 @@ pub(super) fn valid_dir_arg(raw: Option<&str>) -> Option<&str> {
     }
 }
 
-pub(crate) fn valid_text(value: &str) -> bool {
-    value.len() <= LIMIT
+fn valid_text_with_limit(value: &str, max_bytes: usize) -> bool {
+    value.len() <= max_bytes
         && !value
             .chars()
             .any(|c| c.is_control() && !matches!(c, '\r' | '\n' | '\t'))
+}
+
+pub(crate) fn valid_text(value: &str) -> bool {
+    valid_text_with_limit(value, LIMIT)
 }
 
 fn tool_result(value: Value, error: bool) -> Value {
@@ -483,26 +564,8 @@ fn ensure_parent_dirs(fs: &FilesystemService, rel_path: &str) -> Result<(), File
     Ok(())
 }
 
-fn tools(permission: PermissionLevel, allow_list_files: bool, presets: &[PresetCommand], has_tasks: bool) -> Value {
-    let path = json!({"type":"string","description":"Relative path under the approved workspace, using /."});
-    let mut list = Vec::new();
-    if allow_list_files {
-        list.push(json!({
-            "name": "list_workspace_files",
-            "description": "List relative file and directory names in the approved workspace (names and sizes only; never file contents, secret files, or ignored build folders).",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "path": { "type": "string", "description": "Optional relative directory path under workspace root (omit for root)." },
-                    "max_depth": { "type": "integer", "minimum": 1, "maximum": 4, "description": "Directory traversal depth from 1 to 4 (default 2)." }
-                },
-                "additionalProperties": false
-            },
-            "annotations": { "readOnlyHint": true, "openWorldHint": false }
-        }));
-    }
-
-    let read_files_tool = json!({
+fn push_shell_overlapping_readonly_tools(list: &mut Vec<Value>, path: &Value) {
+    list.push(json!({
         "name": "read_files",
         "description": "Batch-read multiple non-secret UTF-8 workspace files or line ranges in one call (up to 20 items, 64 KiB cumulative output). Provide paths or ranges.",
         "inputSchema": {
@@ -527,8 +590,8 @@ fn tools(permission: PermissionLevel, allow_list_files: bool, presets: &[PresetC
             "additionalProperties": false
         },
         "annotations": { "readOnlyHint": true, "openWorldHint": false }
-    });
-    let file_outline_tool = json!({
+    }));
+    list.push(json!({
         "name": "file_outline",
         "description": "Extract structural symbols (functions, classes, structs, traits, impls, Markdown headings, top-level JSON/TOML keys) with 1-based line numbers.",
         "inputSchema": {
@@ -538,8 +601,8 @@ fn tools(permission: PermissionLevel, allow_list_files: bool, presets: &[PresetC
             "additionalProperties": false
         },
         "annotations": { "readOnlyHint": true, "openWorldHint": false }
-    });
-    let search_files_tool = json!({
+    }));
+    list.push(json!({
         "name": "search_files",
         "description": "Search text across non-secret UTF-8 workspace files. Supports glob file_pattern (e.g. '*.rs'), context_lines (0..5), and files_only.",
         "inputSchema": {
@@ -557,8 +620,8 @@ fn tools(permission: PermissionLevel, allow_list_files: bool, presets: &[PresetC
             "additionalProperties": false
         },
         "annotations": { "readOnlyHint": true, "openWorldHint": false }
-    });
-    let find_files_tool = json!({
+    }));
+    list.push(json!({
         "name": "find_files",
         "description": "Find non-secret workspace files matching a glob pattern (e.g. '*.tsx', '*test*').",
         "inputSchema": {
@@ -572,14 +635,14 @@ fn tools(permission: PermissionLevel, allow_list_files: bool, presets: &[PresetC
             "additionalProperties": false
         },
         "annotations": { "readOnlyHint": true, "openWorldHint": false }
-    });
-    let git_status_tool = json!({
+    }));
+    list.push(json!({
         "name": "git_status",
         "description": "Read-only git status (--short --branch) in the approved workspace root.",
         "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
         "annotations": { "readOnlyHint": true, "openWorldHint": false }
-    });
-    let git_diff_tool = json!({
+    }));
+    list.push(json!({
         "name": "git_diff",
         "description": "Read-only git diff in the approved workspace root (excludes lockfiles unless path is specified; output capped at 24 KiB).",
         "inputSchema": {
@@ -592,8 +655,8 @@ fn tools(permission: PermissionLevel, allow_list_files: bool, presets: &[PresetC
             "additionalProperties": false
         },
         "annotations": { "readOnlyHint": true, "openWorldHint": false }
-    });
-    let git_log_tool = json!({
+    }));
+    list.push(json!({
         "name": "git_log",
         "description": "Read-only compact git commit history (up to 50 commits) in the approved workspace root.",
         "inputSchema": {
@@ -605,41 +668,62 @@ fn tools(permission: PermissionLevel, allow_list_files: bool, presets: &[PresetC
             "additionalProperties": false
         },
         "annotations": { "readOnlyHint": true, "openWorldHint": false }
-    });
+    }));
+}
+
+fn tools(
+    permission: PermissionLevel,
+    allow_list_files: bool,
+    shell_auto_approve: bool,
+    presets: &[PresetCommand],
+    has_tasks: bool,
+) -> Value {
+    let path = json!({"type":"string","description":"Workspace-relative path using /."});
+    let mut list = Vec::new();
+    // When direct PowerShell execution is enabled, hide overlapping read-only discovery tools
+    // from tools/list to cut per-turn schema tokens and encourage single-turn shell pipelines.
+    // Backend dispatch still accepts legacy tool names for existing sessions.
+    if allow_list_files && !shell_auto_approve {
+        list.push(json!({
+            "name": "list_workspace_files",
+            "description": "List relative file and directory names in the approved workspace (names and sizes only; never file contents, secret files, or ignored build folders).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Optional relative directory path under workspace root (omit for root)." },
+                    "max_depth": { "type": "integer", "minimum": 1, "maximum": 4, "description": "Directory traversal depth from 1 to 4 (default 2)." }
+                },
+                "additionalProperties": false
+            },
+            "annotations": { "readOnlyHint": true, "openWorldHint": false }
+        }));
+    }
 
     match permission {
         PermissionLevel::Approval => {
-            list.push(json!({"name":"request_file_read","description":"Request local approval to share a UTF-8 text file (up to 256 KiB). Receive a request_id; check it later with check_file_request. Use the returned SHA-256 when requesting replacement.","inputSchema":{"type":"object","properties":{"path":path},"required":["path"],"additionalProperties":false},"annotations":{"readOnlyHint":true,"openWorldHint":false}}));
-            list.push(json!({"name":"request_file_create","description":"Propose a NEW UTF-8 file (up to 256 KiB), shown for local approval. Does not overwrite files. Receive a request_id and check it later with check_file_request.","inputSchema":{"type":"object","properties":{"path":path,"content":{"type":"string"}},"required":["path","content"],"additionalProperties":false},"annotations":{"readOnlyHint":false,"destructiveHint":false,"openWorldHint":false}}));
-            list.push(json!({"name":"request_file_replace","description":"Propose replacement content for a previously read UTF-8 file (up to 256 KiB). Send the expected SHA-256 from that read. Wait for local approval and use check_file_request.","inputSchema":{"type":"object","properties":{"path":path,"content":{"type":"string"},"expected_sha256":{"type":"string","minLength":64,"maxLength":64}},"required":["path","content","expected_sha256"],"additionalProperties":false},"annotations":{"readOnlyHint":false,"destructiveHint":true,"openWorldHint":false}}));
-            list.push(json!({"name":"check_file_request","description":"Check the status of a previous request. If pending, ask the user to approve in GeminiWebBridge; do not repeatedly poll.","inputSchema":{"type":"object","properties":{"request_id":{"type":"string"}},"required":["request_id"],"additionalProperties":false},"annotations":{"readOnlyHint":true,"openWorldHint":false}}));
+            list.push(json!({"name":"request_file_read","description":"Request local approval to share a UTF-8 file (<=256 KiB). Returns request_id; check via check_file_request. Use returned SHA-256 for replacement.","inputSchema":{"type":"object","properties":{"path":path},"required":["path"],"additionalProperties":false},"annotations":{"readOnlyHint":true,"openWorldHint":false}}));
+            list.push(json!({"name":"request_file_create","description":"Propose a NEW UTF-8 file (<=256 KiB, no overwrite) for local approval. Check request_id via check_file_request.","inputSchema":{"type":"object","properties":{"path":path,"content":{"type":"string"}},"required":["path","content"],"additionalProperties":false},"annotations":{"readOnlyHint":false,"destructiveHint":false,"openWorldHint":false}}));
+            list.push(json!({"name":"request_file_replace","description":"Propose replacement for a read UTF-8 file (<=256 KiB) with expected_sha256. Wait for local approval via check_file_request.","inputSchema":{"type":"object","properties":{"path":path,"content":{"type":"string"},"expected_sha256":{"type":"string","minLength":64,"maxLength":64}},"required":["path","content","expected_sha256"],"additionalProperties":false},"annotations":{"readOnlyHint":false,"destructiveHint":true,"openWorldHint":false}}));
+            list.push(json!({"name":"check_file_request","description":"Check status of a pending approval request. Ask user to approve in GeminiWebBridge; do not rapidly poll.","inputSchema":{"type":"object","properties":{"request_id":{"type":"string"}},"required":["request_id"],"additionalProperties":false},"annotations":{"readOnlyHint":true,"openWorldHint":false}}));
         }
         PermissionLevel::AutoRead => {
-            list.push(json!({"name":"read_file","description":"Directly read a non-secret UTF-8 text file in the workspace (up to 256 KiB, optional start_line/end_line 1-based slice). Returns numbered lines and file SHA-256.","inputSchema":{"type":"object","properties":{"path":path,"start_line":{"type":"integer","minimum":1},"end_line":{"type":"integer","minimum":1}},"required":["path"],"additionalProperties":false},"annotations":{"readOnlyHint":true,"openWorldHint":false}}));
-            list.push(read_files_tool);
-            list.push(file_outline_tool);
-            list.push(search_files_tool);
-            list.push(find_files_tool);
-            list.push(git_status_tool);
-            list.push(git_diff_tool);
-            list.push(git_log_tool);
-            list.push(json!({"name":"request_file_create","description":"Propose a NEW UTF-8 file (up to 256 KiB), shown for local approval. Does not overwrite files. Receive a request_id and check it later with check_file_request.","inputSchema":{"type":"object","properties":{"path":path,"content":{"type":"string"}},"required":["path","content"],"additionalProperties":false},"annotations":{"readOnlyHint":false,"destructiveHint":false,"openWorldHint":false}}));
-            list.push(json!({"name":"request_file_replace","description":"Propose replacement content for a previously read UTF-8 file (up to 256 KiB). Send the expected SHA-256 from that read. Wait for local approval and use check_file_request.","inputSchema":{"type":"object","properties":{"path":path,"content":{"type":"string"},"expected_sha256":{"type":"string","minLength":64,"maxLength":64}},"required":["path","content","expected_sha256"],"additionalProperties":false},"annotations":{"readOnlyHint":false,"destructiveHint":true,"openWorldHint":false}}));
-            list.push(json!({"name":"check_file_request","description":"Check the status of a previous write/create request. If pending, ask the user to approve in GeminiWebBridge; do not repeatedly poll.","inputSchema":{"type":"object","properties":{"request_id":{"type":"string"}},"required":["request_id"],"additionalProperties":false},"annotations":{"readOnlyHint":true,"openWorldHint":false}}));
+            list.push(json!({"name":"read_file","description":"Read UTF-8 workspace file (<=256 KiB full, <=2 MiB with 1-based start_line/end_line, max 400 lines). Returns numbered lines and SHA-256.","inputSchema":{"type":"object","properties":{"path":path,"start_line":{"type":"integer","minimum":1},"end_line":{"type":"integer","minimum":1}},"required":["path"],"additionalProperties":false},"annotations":{"readOnlyHint":true,"openWorldHint":false}}));
+            if !shell_auto_approve {
+                push_shell_overlapping_readonly_tools(&mut list, &path);
+            }
+            list.push(json!({"name":"request_file_create","description":"Propose a NEW UTF-8 file (<=256 KiB, no overwrite) for local approval. Check request_id via check_file_request.","inputSchema":{"type":"object","properties":{"path":path,"content":{"type":"string"}},"required":["path","content"],"additionalProperties":false},"annotations":{"readOnlyHint":false,"destructiveHint":false,"openWorldHint":false}}));
+            list.push(json!({"name":"request_file_replace","description":"Propose replacement for a read UTF-8 file (<=256 KiB) with expected_sha256. Wait for local approval via check_file_request.","inputSchema":{"type":"object","properties":{"path":path,"content":{"type":"string"},"expected_sha256":{"type":"string","minLength":64,"maxLength":64}},"required":["path","content","expected_sha256"],"additionalProperties":false},"annotations":{"readOnlyHint":false,"destructiveHint":true,"openWorldHint":false}}));
+            list.push(json!({"name":"check_file_request","description":"Check status of a pending write/create request. Ask user to approve in GeminiWebBridge; do not rapidly poll.","inputSchema":{"type":"object","properties":{"request_id":{"type":"string"}},"required":["request_id"],"additionalProperties":false},"annotations":{"readOnlyHint":true,"openWorldHint":false}}));
         }
         PermissionLevel::DirectReadWrite => {
-            list.push(json!({"name":"read_file","description":"Directly read a non-secret UTF-8 text file in the workspace (up to 256 KiB, optional start_line/end_line 1-based slice). Returns numbered lines and file SHA-256.","inputSchema":{"type":"object","properties":{"path":path,"start_line":{"type":"integer","minimum":1},"end_line":{"type":"integer","minimum":1}},"required":["path"],"additionalProperties":false},"annotations":{"readOnlyHint":true,"openWorldHint":false}}));
-            list.push(read_files_tool);
-            list.push(file_outline_tool);
-            list.push(search_files_tool);
-            list.push(find_files_tool);
-            list.push(git_status_tool);
-            list.push(git_diff_tool);
-            list.push(git_log_tool);
-            list.push(json!({"name":"write_file","description":"Create or overwrite a non-secret UTF-8 text file (up to 256 KiB) inside the workspace. Automatically creates missing subdirectories and records an Undo snapshot locally.","inputSchema":{"type":"object","properties":{"path":path,"content":{"type":"string"}},"required":["path","content"],"additionalProperties":false},"annotations":{"readOnlyHint":false,"destructiveHint":true,"openWorldHint":false}}));
+            list.push(json!({"name":"read_file","description":"Read UTF-8 workspace file (<=256 KiB full, <=2 MiB with 1-based start_line/end_line, max 400 lines). Returns numbered lines and SHA-256.","inputSchema":{"type":"object","properties":{"path":path,"start_line":{"type":"integer","minimum":1},"end_line":{"type":"integer","minimum":1}},"required":["path"],"additionalProperties":false},"annotations":{"readOnlyHint":true,"openWorldHint":false}}));
+            if !shell_auto_approve {
+                push_shell_overlapping_readonly_tools(&mut list, &path);
+            }
+            list.push(json!({"name":"write_file","description":"Create/overwrite UTF-8 workspace file (<=256 KiB); creates parent dirs and records Undo.","inputSchema":{"type":"object","properties":{"path":path,"content":{"type":"string"}},"required":["path","content"],"additionalProperties":false},"annotations":{"readOnlyHint":false,"destructiveHint":true,"openWorldHint":false}}));
             list.push(json!({
                 "name": "edit_file",
-                "description": "Edit an existing non-secret UTF-8 text file inside the workspace. Supports single edits (old_text->new_text, 1-based start_line..end_line, or insert_after_line) or atomic batch edits via edits: [...] (pure line-range batches apply bottom-up and reject overlaps). Records one local Undo snapshot.",
+                "description": "Edit UTF-8 file (<=512 KiB) with Undo. Pass old_text/start_line..end_line/insert_after_line + new_text, or atomic edits: [...].",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -675,7 +759,7 @@ fn tools(permission: PermissionLevel, allow_list_files: bool, presets: &[PresetC
             }));
             list.push(json!({
                 "name": "delete_file",
-                "description": "Delete a non-secret UTF-8 text file (up to 256 KiB) inside the workspace and record a local Undo snapshot so it can be restored in 1 click.",
+                "description": "Delete UTF-8 workspace file (<=256 KiB) with 1-click Undo.",
                 "inputSchema": {
                     "type": "object",
                     "properties": { "path": path },
@@ -686,7 +770,7 @@ fn tools(permission: PermissionLevel, allow_list_files: bool, presets: &[PresetC
             }));
             list.push(json!({
                 "name": "move_file",
-                "description": "Move or rename a non-secret UTF-8 text file (up to 256 KiB) inside the workspace without overwriting existing files. Records local Undo snapshots.",
+                "description": "Move/rename UTF-8 workspace file (<=256 KiB, no overwrite) with Undo.",
                 "inputSchema": {
                     "type": "object",
                     "properties": { "from": path, "to": path },
@@ -697,6 +781,45 @@ fn tools(permission: PermissionLevel, allow_list_files: bool, presets: &[PresetC
             }));
         }
     }
+
+    if permission == PermissionLevel::DirectReadWrite && !shell_auto_approve {
+        list.push(json!({
+            "name": "check_file_request",
+            "description": "Check status of a pending desktop-approved request (e.g. run_powershell). Wait before re-checking; do not rapidly poll.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "request_id": { "type": "string" } },
+                "required": ["request_id"],
+                "additionalProperties": false
+            },
+            "annotations": { "readOnlyHint": true, "openWorldHint": false }
+        }));
+    }
+
+    let ps_hint = if resolve_powershell().is_pwsh {
+        ""
+    } else {
+        " (PS 5.1: use ';' not '&&'.)"
+    };
+    list.push(json!({
+        "name": "run_powershell",
+        "description": if shell_auto_approve {
+            format!("Run PowerShell directly in workspace (UTF-8, 12 KiB head+tail cap). Batch discovery/search/git/tests with concise filters (Select-String, --short, Select-Object -First); use file tools for edits (Undo).{ps_hint}")
+        } else {
+            format!("Propose a PowerShell command in workspace for desktop approval. Check request_id via check_file_request. Filter output (12 KiB cap).{ps_hint}")
+        },
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "command": { "type": "string", "maxLength": MAX_SHELL_COMMAND_BYTES, "description": "PowerShell command/script." },
+                "cwd": { "type": "string", "description": "Relative subdir (default '.')." },
+                "timeout_sec": { "type": "integer", "minimum": MIN_SHELL_TIMEOUT_SECS, "maximum": MAX_SHELL_TIMEOUT_SECS, "description": "Timeout 5..120s (default 60)." }
+            },
+            "required": ["command"],
+            "additionalProperties": false
+        },
+        "annotations": { "readOnlyHint": false, "destructiveHint": true, "openWorldHint": false }
+    }));
 
     if !presets.is_empty() {
         let names: Vec<&str> = presets.iter().map(|p| p.name.as_str()).collect();
@@ -822,20 +945,101 @@ fn matches_file_pattern(pattern: &str, rel_path: &str) -> bool {
     }
 }
 
+fn decode_process_output(bytes: &[u8]) -> String {
+    match std::str::from_utf8(bytes) {
+        Ok(utf8) => return utf8.to_owned(),
+        Err(err) if err.error_len().is_none() => {
+            return String::from_utf8_lossy(bytes).into_owned();
+        }
+        Err(_) => {}
+    }
+    #[cfg(windows)]
+    {
+        use std::ptr::null_mut;
+        use windows_sys::Win32::Globalization::{GetOEMCP, MultiByteToWideChar};
+        if let Ok(byte_count) = i32::try_from(bytes.len()) {
+            let code_page = unsafe { GetOEMCP() };
+            let wide_count = unsafe {
+                MultiByteToWideChar(code_page, 0, bytes.as_ptr(), byte_count, null_mut(), 0)
+            };
+            if wide_count > 0 {
+                let mut wide = vec![0u16; wide_count as usize];
+                if unsafe {
+                    MultiByteToWideChar(
+                        code_page,
+                        0,
+                        bytes.as_ptr(),
+                        byte_count,
+                        wide.as_mut_ptr(),
+                        wide_count,
+                    )
+                } == wide_count
+                {
+                    return String::from_utf16_lossy(&wide);
+                }
+            }
+        }
+    }
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
 fn strip_ansi(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     let mut chars = input.chars().peekable();
     while let Some(c) = chars.next() {
-        if c == '\x1b' && chars.peek() == Some(&'[') {
-            chars.next();
-            for nc in chars.by_ref() {
-                if ('@'..='~').contains(&nc) {
-                    break;
+        if c == '\x1b' {
+            match chars.peek().copied() {
+                Some('[') => {
+                    chars.next();
+                    for nc in chars.by_ref() {
+                        if ('@'..='~').contains(&nc) {
+                            break;
+                        }
+                    }
+                    continue;
                 }
+                Some(']') => {
+                    chars.next();
+                    while let Some(nc) = chars.next() {
+                        if nc == '\x07' {
+                            break;
+                        }
+                        if nc == '\x1b' && chars.peek() == Some(&'\\') {
+                            chars.next();
+                            break;
+                        }
+                    }
+                    continue;
+                }
+                _ => {}
             }
-            continue;
         }
         out.push(c);
+    }
+    out
+}
+
+fn collapse_carriage_returns(input: &str) -> String {
+    let normalized = input.replace("\r\n", "\n");
+    if !normalized.contains('\r') {
+        return normalized;
+    }
+    let trailing_newline = normalized.ends_with('\n');
+    let mut kept = Vec::new();
+    for line in normalized.split('\n') {
+        if !line.contains('\r') {
+            kept.push(line);
+        } else {
+            let trimmed = line.trim_end_matches('\r');
+            let final_seg = trimmed.rsplit('\r').next().unwrap_or("");
+            if !final_seg.trim().is_empty() {
+                kept.push(final_seg);
+            }
+        }
+    }
+    let mut out = kept.join("\n");
+    if trailing_newline && !out.ends_with('\n') && !out.is_empty() {
+        out.push('\n');
     }
     out
 }
@@ -1066,9 +1270,11 @@ impl Gateway {
             fs,
             permission,
             allow_list_files,
+            shell_auto_approve: false,
             workspace_root: None,
             workspace_cancelled: Arc::new(AtomicBool::new(false)),
             preset_slot: Arc::new(Mutex::new(())),
+            shell_slots: Arc::new(ShellConcurrencyGate::new(MAX_CONCURRENT_SHELL_COMMANDS)),
             preset_tasks: PresetTasks::default(),
             presets: Vec::new(),
             sessions,
@@ -1141,6 +1347,43 @@ impl Gateway {
 
     pub(crate) fn set_permission(&mut self, permission: PermissionLevel) {
         self.permission = permission;
+    }
+
+    pub(crate) fn set_shell_auto_approve(&mut self, enabled: bool) {
+        self.shell_auto_approve = enabled;
+    }
+
+    pub(crate) fn fail_running_shell_ticket(&mut self, id: &str, message: &str) {
+        if let Some(ticket) = self.tickets.get_mut(id) {
+            ticket.result = Some(json!({"state":"failed","message":message}));
+        }
+    }
+
+    fn prepare_shell_command(&self, args: &Value) -> Result<ShellCommand, &'static str> {
+        let parsed = serde_json::from_value::<RunPowershellArgs>(args.clone())
+            .map_err(|_| "Invalid run_powershell arguments")?;
+        let trimmed = parsed.command.trim();
+        if trimmed.is_empty()
+            || trimmed.len() > MAX_SHELL_COMMAND_BYTES
+            || trimmed.contains('\0')
+        {
+            return Err("PowerShell command must be non-empty UTF-8 up to 4 KiB without NUL bytes");
+        }
+        let secs = parsed.timeout_sec.unwrap_or(DEFAULT_SHELL_TIMEOUT_SECS);
+        if !(MIN_SHELL_TIMEOUT_SECS..=MAX_SHELL_TIMEOUT_SECS).contains(&secs) {
+            return Err("timeout_sec must be between 5 and 120 seconds");
+        }
+        let root = self
+            .workspace_root
+            .as_deref()
+            .ok_or("Workspace root is unavailable")?;
+        let (cwd_display, cwd_path) = resolve_workspace_cwd(root, parsed.cwd.as_deref())?;
+        Ok(ShellCommand {
+            command: parsed.command,
+            cwd_display,
+            cwd_path,
+            timeout: Duration::from_secs(secs),
+        })
     }
 
     pub(super) fn stop_tasks(&self) {
@@ -1241,12 +1484,16 @@ impl Gateway {
         }
     }
 
-    fn read_utf8_text(&self, path: &str) -> Option<String> {
+    fn read_utf8_text_bounded(&self, path: &str, max_bytes: usize) -> Option<String> {
         self.fs
-            .read_bytes_bounded(path, LIMIT)
+            .read_bytes_bounded(path, max_bytes)
             .ok()
             .and_then(|bytes| String::from_utf8(bytes).ok())
-            .filter(|s| valid_text(s))
+            .filter(|s| valid_text_with_limit(s, max_bytes))
+    }
+
+    fn read_utf8_text(&self, path: &str) -> Option<String> {
+        self.read_utf8_text_bounded(path, LIMIT)
     }
 
     fn list_files(&self, args: &Value) -> Value {
@@ -1316,8 +1563,18 @@ impl Gateway {
         if !valid_path(&parsed.path) {
             return tool_error("Path is restricted or unsupported");
         }
-        let Some(text) = self.read_utf8_text(&parsed.path) else {
-            return tool_error("File is unavailable, binary, or exceeds 256 KiB");
+        let is_slice = parsed.start_line.is_some() || parsed.end_line.is_some();
+        let max_bytes = if is_slice {
+            LARGE_SLICE_READ_LIMIT
+        } else {
+            LIMIT
+        };
+        let Some(text) = self.read_utf8_text_bounded(&parsed.path, max_bytes) else {
+            return tool_error(if is_slice {
+                "File is unavailable, binary, or exceeds 2 MiB"
+            } else {
+                "File is unavailable, binary, or exceeds 256 KiB (pass start_line/end_line to slice files up to 2 MiB)"
+            });
         };
         let sha256 = sha256_hex(&text);
         let lines: Vec<&str> = text.lines().collect();
@@ -1382,8 +1639,21 @@ impl Gateway {
                 results.push(json!({ "path": spec.path, "error": "Path is restricted or unsupported" }));
                 continue;
             }
-            let Some(text) = self.read_utf8_text(&spec.path) else {
-                results.push(json!({ "path": spec.path, "error": "File is unavailable, binary, or exceeds 256 KiB" }));
+            let is_slice = spec.start_line.is_some() || spec.end_line.is_some();
+            let max_bytes = if is_slice {
+                LARGE_SLICE_READ_LIMIT
+            } else {
+                LIMIT
+            };
+            let Some(text) = self.read_utf8_text_bounded(&spec.path, max_bytes) else {
+                results.push(json!({
+                    "path": spec.path,
+                    "error": if is_slice {
+                        "File is unavailable, binary, or exceeds 2 MiB"
+                    } else {
+                        "File is unavailable, binary, or exceeds 256 KiB"
+                    }
+                }));
                 continue;
             };
             let sha256 = sha256_hex(&text);
@@ -1851,8 +2121,8 @@ impl Gateway {
             _ => return tool_error("Provide either edits array or new_text with target selector"),
         };
 
-        let Some(before) = self.read_utf8_text(&parsed.path) else {
-            return tool_error("File is unavailable or unsupported");
+        let Some(before) = self.read_utf8_text_bounded(&parsed.path, MAX_EDIT_FILE_BYTES) else {
+            return tool_error("File is unavailable, binary, or exceeds 512 KiB");
         };
         let before_sha = sha256_hex(&before);
         let lines_before = before.lines().count();
@@ -1901,8 +2171,8 @@ impl Gateway {
             }
         }
 
-        if !valid_text(&updated) {
-            return tool_error("Edited file exceeds 256 KiB limit");
+        if !valid_text_with_limit(&updated, MAX_EDIT_FILE_BYTES) {
+            return tool_error("Edited file exceeds 512 KiB limit");
         }
         if self
             .fs
@@ -1923,7 +2193,8 @@ impl Gateway {
                 "sha256": sha256,
                 "edits_applied": edits_applied,
                 "lines_before": lines_before,
-                "lines_after": lines_after
+                "lines_after": lines_after,
+                "next_read_hint": format!("Re-read around lines 1..{} only if verifying unedited context", lines_after)
             }),
             false,
         )
@@ -2072,6 +2343,47 @@ impl Gateway {
             }
             return self.move_file_direct(args, on_log);
         }
+        if kind == "run_powershell" {
+            let shell = match self.prepare_shell_command(args) {
+                Ok(shell) => shell,
+                Err(message) => return tool_error(message),
+            };
+            if self.tickets.len() >= 32
+                || self.tickets.values().filter(|t| t.result.is_none()).count() >= 16
+            {
+                return tool_error("Approval queue busy; finish current requests before retrying");
+            }
+            let id = crate::security::random_prefixed_id("gb-cmd-");
+            let created_at_ms = now_unix_ms();
+            let expires_at_ms = created_at_ms.saturating_add(TTL.as_secs() * 1000);
+            let summary = shell_log_summary(&shell.command);
+            let preview = Preview {
+                id: id.clone(),
+                action: "shell",
+                path: shell.cwd_display.clone(),
+                before: None,
+                after: Some(shell.command.clone()),
+                created_at_ms,
+                expires_at_ms,
+            };
+            self.tickets.insert(
+                id.clone(),
+                Ticket {
+                    owner: owner.into(),
+                    issued: Instant::now(),
+                    preview,
+                    sha: None,
+                    shell: Some(shell),
+                    result: None,
+                },
+            );
+            on_log(&format!("待审批 PowerShell 命令: {summary}"));
+            on_new_ticket(&id);
+            return tool_result(
+                json!({"state":"pending","request_id":id,"instruction":"Approve in GeminiWebBridge, then check this request with check_file_request."}),
+                false,
+            );
+        }
         let Ok(args) = serde_json::from_value::<FileArgs>(args.clone()) else {
             return tool_error("Invalid file arguments");
         };
@@ -2162,6 +2474,7 @@ impl Gateway {
                 issued: Instant::now(),
                 preview,
                 sha,
+                shell: None,
                 result: None,
             },
         );
@@ -2173,9 +2486,17 @@ impl Gateway {
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn review(&mut self, id: &str, approve: bool) -> Result<&'static str, String> {
+        match self.review_ticket(id, approve)? {
+            ReviewOutcome::Immediate(msg) => Ok(msg),
+            ReviewOutcome::RunShell(_) => Err("请使用后台执行方法运行已批准命令".into()),
+        }
+    }
+
+    pub(crate) fn review_ticket(&mut self, id: &str, approve: bool) -> Result<ReviewOutcome, String> {
         self.expire();
-        let (action, path, before, after, sha) = {
+        let (action, path, before, after, sha, shell) = {
             let t = self
                 .tickets
                 .get_mut(id)
@@ -2185,7 +2506,24 @@ impl Gateway {
                 t.result = Some(json!({"state":"rejected"}));
                 t.preview.before = None;
                 t.preview.after = None;
-                return Ok("已拒绝");
+                t.shell = None;
+                return Ok(ReviewOutcome::Immediate("已拒绝"));
+            }
+            if t.preview.action == "shell" {
+                let shell = t.shell.take().ok_or("待执行命令上下文已失效")?;
+                t.result = Some(json!({
+                    "state": "running",
+                    "request_id": id,
+                    "cwd": shell.cwd_display,
+                }));
+                t.preview.before = None;
+                t.preview.after = None;
+                return Ok(ReviewOutcome::RunShell(ApprovedShellJob {
+                    id: id.to_owned(),
+                    shell,
+                    cancelled: Arc::clone(&self.workspace_cancelled),
+                    slots: Arc::clone(&self.shell_slots),
+                }));
             }
             (
                 t.preview.action,
@@ -2193,8 +2531,10 @@ impl Gateway {
                 t.preview.before.clone(),
                 t.preview.after.clone(),
                 t.sha.clone(),
+                t.shell.take(),
             )
         };
+        drop(shell);
 
         let result = match action {
             "read" => Some(json!({"state":"approved","path":path,"content":before,"sha256":sha})),
@@ -2229,9 +2569,9 @@ impl Gateway {
             t.preview.after = None;
         }
         if success {
-            Ok("已执行")
+            Ok(ReviewOutcome::Immediate("已执行"))
         } else {
-            Ok("目标可能已变化；未应用请求")
+            Ok(ReviewOutcome::Immediate("目标可能已变化；未应用请求"))
         }
     }
 
@@ -2240,12 +2580,12 @@ impl Gateway {
         let ids: Vec<String> = self
             .tickets
             .iter()
-            .filter(|(_, t)| t.result.is_none())
+            .filter(|(_, t)| t.result.is_none() && (!approve || t.preview.action != "shell"))
             .map(|(id, _)| id.clone())
             .collect();
         let mut count = 0;
         for id in ids {
-            if self.review(&id, approve).is_ok() {
+            if matches!(self.review_ticket(&id, approve), Ok(ReviewOutcome::Immediate(_))) {
                 count += 1;
             }
         }
@@ -2317,16 +2657,25 @@ impl Gateway {
             );
             self.persist_sessions();
             on_log("建立新的 MCP 会话");
-            let instructions = match self.permission {
+            let base_instructions = match self.permission {
                 PermissionLevel::Approval => {
                     "Request a text file operation, ask the user to approve locally, and check its request_id. Only report a change after state applied."
                 }
                 PermissionLevel::AutoRead => {
-                    "You can directly list, search, and read non-secret workspace files. For file creation or edits, propose changes and ask the user to approve locally."
+                    "You can directly read non-secret workspace files. For file creation or edits, propose changes and ask the user to approve locally."
                 }
                 PermissionLevel::DirectReadWrite => {
-                    "You can directly list, search, read, write, and edit non-secret UTF-8 workspace files (up to 256 KiB). Every mutation is recorded locally with 1-click Undo."
+                    "You can directly read, write, and edit non-secret UTF-8 workspace files (up to 256 KiB). Every mutation is recorded locally with 1-click Undo."
                 }
+            };
+            let instructions = if self.shell_auto_approve {
+                if resolve_powershell().is_pwsh {
+                    format!("{base_instructions} Direct PowerShell (pwsh) is enabled: combine read-only discovery, search, git, and test steps into concise filtered commands; keep code edits on dedicated file tools for 1-click Undo.")
+                } else {
+                    format!("{base_instructions} Direct Windows PowerShell 5.1 is enabled: combine read-only discovery, search, git, and test steps into concise filtered commands (avoid '&&'; chain with ';' or '; if ($LASTEXITCODE -eq 0) {{ ... }}'); keep code edits on dedicated file tools for 1-click Undo.")
+                }
+            } else {
+                base_instructions.to_owned()
             };
             let mut reply = rpc_ok(
                 id,
@@ -2384,7 +2733,16 @@ impl Gateway {
         }
         let reply = match method {
             "ping" => rpc_ok(id, json!({})),
-            "tools/list" => rpc_ok(id, tools(self.permission, self.allow_list_files, &self.presets, self.preset_tasks.has_tasks())),
+            "tools/list" => rpc_ok(
+                id,
+                tools(
+                    self.permission,
+                    self.allow_list_files,
+                    self.shell_auto_approve,
+                    &self.presets,
+                    self.preset_tasks.has_tasks(),
+                ),
+            ),
             "tools/call" => {
                 let params = &request["params"];
                 let name = params["name"].as_str().unwrap_or("");
@@ -2399,7 +2757,9 @@ impl Gateway {
                         Err(error) => tool_error(&error),
                     }));
                 }
-                if matches!(name, "run_preset" | "git_status" | "git_diff" | "git_log") {
+                if matches!(name, "run_preset" | "git_status" | "git_diff" | "git_log")
+                    || (name == "run_powershell" && self.shell_auto_approve)
+                {
                     return match self.prepare_command(id, name, &params["arguments"]) {
                         Ok(command) => RpcDispatch::Command(command),
                         Err(message) => RpcDispatch::Reply(rpc_ok(id, tool_error(message))),
@@ -2429,6 +2789,10 @@ impl Gateway {
                     .find(|p| p.name.eq_ignore_ascii_case(parsed.name.trim()))
                     .ok_or("Preset not found in allowlist")?;
                 CommandKind::Preset(preset.clone(), Arc::clone(&self.preset_slot))
+            }
+            "run_powershell" => {
+                let shell = self.prepare_shell_command(args)?;
+                CommandKind::Shell(shell, Arc::clone(&self.shell_slots))
             }
             _ => {
                 if self.permission == PermissionLevel::Approval {
@@ -2466,6 +2830,7 @@ struct GitCommand {
 enum CommandKind {
     Git(GitCommand),
     Preset(PresetCommand, Arc<Mutex<()>>),
+    Shell(ShellCommand, Arc<ShellConcurrencyGate>),
 }
 
 pub(crate) enum RpcDispatch {
@@ -2489,6 +2854,10 @@ impl DeferredCommand {
             CommandKind::Preset(preset, slot) => match slot.try_lock() {
                 Ok(_guard) => execute_preset(&self.root, &preset, &cancelled, on_log),
                 Err(_) => tool_error("Another preset command is running"),
+            },
+            CommandKind::Shell(shell, slots) => match slots.try_acquire() {
+                Some(_guard) => execute_powershell(&shell, &cancelled, on_log),
+                None => tool_error("Too many concurrent PowerShell commands (max 2)"),
             },
         };
         rpc_ok(&self.id, result)
@@ -2679,6 +3048,198 @@ fn execute_preset(
     )
 }
 
+pub(crate) fn shell_log_summary(command: &str) -> String {
+    let single_line: String = command
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let total = single_line.chars().count();
+    if total <= 96 {
+        single_line
+    } else {
+        let prefix: String = single_line.chars().take(96).collect();
+        format!("{prefix}…")
+    }
+}
+
+fn resolve_workspace_cwd(root: &Path, cwd: Option<&str>) -> Result<(String, PathBuf), &'static str> {
+    let normalized = cwd.unwrap_or("").trim().replace('\\', "/");
+    let normalized = normalized.trim_end_matches('/');
+    let canon_root = fs::canonicalize(root).map_err(|_| "Workspace root is unavailable")?;
+    if normalized.is_empty() || normalized == "." {
+        if !canon_root.is_dir() {
+            return Err("Workspace root is unavailable");
+        }
+        return Ok((".".to_owned(), canon_root));
+    }
+    let rel = valid_dir_arg(Some(normalized))
+        .ok_or("Invalid workspace subdirectory cwd")?
+        .to_owned();
+    let candidate = root.join(&rel);
+    let canon_candidate = fs::canonicalize(candidate).map_err(|_| "Subdirectory does not exist")?;
+    if !canon_candidate.is_dir() || !canon_candidate.starts_with(&canon_root) {
+        return Err("Subdirectory escapes workspace root");
+    }
+    Ok((rel, canon_candidate))
+}
+
+struct ResolvedPowerShell {
+    program: OsString,
+    is_pwsh: bool,
+}
+
+fn find_pwsh_in_path() -> Option<PathBuf> {
+    let exe_name = if cfg!(windows) { "pwsh.exe" } else { "pwsh" };
+    if let Some(paths) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&paths) {
+            let candidate = dir.join(exe_name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    #[cfg(windows)]
+    if let Some(pf) = std::env::var_os("ProgramFiles") {
+        let candidate = PathBuf::from(pf)
+            .join("PowerShell")
+            .join("7")
+            .join("pwsh.exe");
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+fn resolve_powershell() -> &'static ResolvedPowerShell {
+    static RESOLVED: OnceLock<ResolvedPowerShell> = OnceLock::new();
+    RESOLVED.get_or_init(|| {
+        if let Some(pwsh) = find_pwsh_in_path() {
+            ResolvedPowerShell {
+                program: pwsh.into_os_string(),
+                is_pwsh: true,
+            }
+        } else {
+            ResolvedPowerShell {
+                program: OsString::from("powershell.exe"),
+                is_pwsh: false,
+            }
+        }
+    })
+}
+
+fn execute_powershell_value(
+    shell: &ShellCommand,
+    cancelled: &dyn Fn() -> bool,
+    on_log: &dyn Fn(&str),
+) -> (Value, bool) {
+    let summary = shell_log_summary(&shell.command);
+    on_log(&format!("执行 PowerShell: {summary}"));
+    let ps = resolve_powershell();
+    let wrapped = format!(
+        "$ProgressPreference='SilentlyContinue'; [Console]::InputEncoding=[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; $OutputEncoding=[System.Text.Encoding]::UTF8; $PSDefaultParameterValues['*:Encoding']='utf8';\n{}",
+        shell.command
+    );
+    let mut command = Command::new(&ps.program);
+    command.args(["-NoLogo", "-NoProfile", "-NonInteractive"]);
+    #[cfg(windows)]
+    command.args(["-ExecutionPolicy", "Bypass"]);
+    command.args(["-Command", &wrapped]);
+    command.env("PYTHONUTF8", "1").env("GIT_PAGER", "cat");
+    let started = Instant::now();
+    let output = match run_command(
+        command,
+        &shell.cwd_path,
+        shell.timeout,
+        MAX_SHELL_OUTPUT_BYTES,
+        MAX_SHELL_OUTPUT_BYTES,
+        cancelled,
+    ) {
+        Ok(output) => output,
+        Err(error) => {
+            on_log(&format!("PowerShell 失败: {summary}"));
+            return (
+                json!({
+                    "state": "failed",
+                    "cwd": shell.cwd_display,
+                    "message": format!("PowerShell failed: {error}"),
+                }),
+                true,
+            );
+        }
+    };
+    let duration_ms = started.elapsed().as_millis() as u64;
+    let outcome = if output.cancelled {
+        ", 已取消"
+    } else if output.timed_out {
+        ", 超时"
+    } else {
+        ""
+    };
+    on_log(&format!(
+        "PowerShell 完成: {summary} (code={:?}, {duration_ms}ms{outcome})",
+        output.exit_code,
+    ));
+    let mut payload = serde_json::Map::new();
+    payload.insert("state".into(), json!("completed"));
+    payload.insert("cwd".into(), json!(shell.cwd_display));
+    payload.insert("exit_code".into(), json!(output.exit_code));
+    payload.insert("success".into(), json!(output.success()));
+    payload.insert("duration_ms".into(), json!(duration_ms));
+    if output.timed_out {
+        payload.insert("timed_out".into(), json!(true));
+    }
+    if output.cancelled {
+        payload.insert("cancelled".into(), json!(true));
+    }
+    if output.truncated {
+        payload.insert("truncated".into(), json!(true));
+    }
+    payload.insert("stdout".into(), json!(output.stdout));
+    if !output.stderr.is_empty() {
+        payload.insert("stderr".into(), json!(output.stderr));
+    }
+    (Value::Object(payload), false)
+}
+
+fn execute_powershell(
+    shell: &ShellCommand,
+    cancelled: &dyn Fn() -> bool,
+    on_log: &dyn Fn(&str),
+) -> Value {
+    let (value, is_error) = execute_powershell_value(shell, cancelled, on_log);
+    if is_error {
+        let msg = value["message"]
+            .as_str()
+            .unwrap_or("PowerShell execution failed");
+        tool_error(msg)
+    } else {
+        tool_result(value, false)
+    }
+}
+
+pub(crate) fn run_approved_shell(
+    gateway: &Arc<Mutex<Gateway>>,
+    job: ApprovedShellJob,
+    stopping: &AtomicBool,
+    on_log: &dyn Fn(&str),
+) {
+    let cancelled = || stopping.load(Ordering::Acquire) || job.cancelled.load(Ordering::Acquire);
+    let result_value = match job.slots.try_acquire() {
+        Some(_guard) => execute_powershell_value(&job.shell, &cancelled, on_log).0,
+        None => json!({
+            "state": "failed",
+            "cwd": job.shell.cwd_display,
+            "message": "Too many concurrent PowerShell commands (max 2)",
+        }),
+    };
+    if let Ok(mut gw) = gateway.lock()
+        && let Some(ticket) = gw.tickets.get_mut(&job.id)
+    {
+        ticket.result = Some(result_value);
+    }
+}
+
 pub(super) fn run_command(
     command: Command,
     root: &Path,
@@ -2744,10 +3305,14 @@ pub(super) fn run_command_observed(
     let _ = child.wait();
     let (stdout, out_trunc) = out_reader.join().unwrap_or_default();
     let (stderr, err_trunc) = err_reader.join().unwrap_or_default();
-    let (stdout, out_clipped) =
-        clip_output(strip_ansi(&String::from_utf8_lossy(&stdout)), stdout_limit);
-    let (stderr, err_clipped) =
-        clip_output(strip_ansi(&String::from_utf8_lossy(&stderr)), stderr_limit);
+    let (stdout, out_clipped) = clip_output(
+        collapse_carriage_returns(&strip_ansi(&decode_process_output(&stdout))),
+        stdout_limit,
+    );
+    let (stderr, err_clipped) = clip_output(
+        collapse_carriage_returns(&strip_ansi(&decode_process_output(&stderr))),
+        stderr_limit,
+    );
     Ok(CommandOutput {
         exit_code: status.map_err(|error| error.to_string())?,
         timed_out,
@@ -2756,6 +3321,52 @@ pub(super) fn run_command_observed(
         stderr,
         truncated: out_trunc || err_trunc || out_clipped || err_clipped,
     })
+}
+
+#[cfg(test)]
+mod output_and_concurrency_tests {
+    use super::*;
+
+    #[test]
+    fn strip_ansi_removes_csi_and_osc_sequences() {
+        let raw = "\x1b]0;Window Title\x07\x1b[32mOK\x1b[0m \x1b]8;;https://example.com\x1b\\link\x1b]8;;\x1b\\";
+        assert_eq!(strip_ansi(raw), "OK link");
+    }
+
+    #[test]
+    fn collapse_carriage_returns_folds_progress_bars_and_preserves_lines() {
+        let raw = "   Compiling ring v0.17.14\r\n    Building [===>] 426/434\r   Compiling rustls v0.23.43\r\nLoading...\r          \r\nDone\r\n";
+        assert_eq!(
+            collapse_carriage_returns(raw),
+            "   Compiling ring v0.17.14\n   Compiling rustls v0.23.43\nDone\n"
+        );
+        assert_eq!(collapse_carriage_returns("a\r\n\r\nb\r\n"), "a\n\nb\n");
+        assert_eq!(collapse_carriage_returns("10%\r50%\r100%\r"), "100%");
+    }
+
+    #[test]
+    fn decode_process_output_preserves_utf8_and_truncated_utf8_tail() {
+        let text = "中文输出正常";
+        assert_eq!(decode_process_output(text.as_bytes()), text);
+        // Truncated final UTF-8 multi-byte character must stay UTF-8 (not mis-decoded as OEMCP).
+        let truncated = &text.as_bytes()[..text.len() - 1];
+        let decoded = decode_process_output(truncated);
+        assert!(decoded.starts_with("中文输出正"), "decoded={decoded:?}");
+    }
+
+    #[test]
+    fn shell_concurrency_gate_enforces_limit_and_releases_on_drop() {
+        let gate = ShellConcurrencyGate::new(2);
+        let g1 = gate.try_acquire().expect("first slot");
+        let g2 = gate.try_acquire().expect("second slot");
+        assert!(gate.try_acquire().is_none(), "third concurrent slot must be rejected");
+        drop(g1);
+        let g3 = gate.try_acquire().expect("slot freed after drop");
+        assert!(gate.try_acquire().is_none());
+        drop(g2);
+        drop(g3);
+        assert!(gate.try_acquire().is_some());
+    }
 }
 
 #[cfg(all(test, windows))]

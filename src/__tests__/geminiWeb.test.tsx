@@ -35,11 +35,19 @@ it("includes preset starts, completions and failures in the tool log filter", ()
   expect(isToolCallLog("执行预设命令: test")).toBe(true);
   expect(isToolCallLog("预设命令完成: test (code=None, 60000ms, 超时)")).toBe(true);
   expect(isToolCallLog("预设命令失败: test")).toBe(true);
+  expect(isToolCallLog("执行 PowerShell: Write-Output 1")).toBe(true);
+  expect(isToolCallLog("PowerShell 完成: Write-Output 1 (code=Some(0), 32ms)")).toBe(true);
+  expect(isToolCallLog("PowerShell 失败: bad")).toBe(true);
+  expect(isToolCallLog("待审批 PowerShell 命令: Write-Output 1")).toBe(true);
   expect(isToolCallLog("建立新的 MCP 会话")).toBe(false);
   expect(parseActivityLog("预设命令完成: test (code=Some(1), 50ms)"))
     .toMatchObject({ outcome: "error", statusLabel: "失败" });
   expect(parseActivityLog("预设命令完成: test (code=None, 60000ms, 超时)"))
     .toMatchObject({ outcome: "error", statusLabel: "超时" });
+  expect(parseActivityLog("PowerShell 完成: npm test (code=Some(0), 40ms)"))
+    .toMatchObject({ action: "执行命令", outcome: "ok", statusLabel: "完成" });
+  expect(parseActivityLog("PowerShell 完成: npm test (code=Some(2), 40ms)"))
+    .toMatchObject({ action: "执行命令", outcome: "error", statusLabel: "失败" });
 });
 
 it("renders the three context scopes, both output forms and the workspace summary action", () => {
@@ -64,10 +72,12 @@ describe("GeminiWeb component", () => {
     expect(settings).toContain("内置 Tailscale（推荐）");
     expect(settings).toContain("gemini-bridge");
     expect(settings).toContain("预设命令白名单");
+    expect(settings).toContain("PowerShell 命令工具");
+    expect(settings).toContain("允许直接执行命令（免审批）");
     expect(settings).not.toContain("AI Studio 本机回环设置");
 
     const projects = renderToStaticMarkup(<GeminiWeb initialModal="projects" />);
-    expect(projects).toContain("切换项目");
+    expect(projects).toContain("切换 Web 工作目录");
     expect(projects).toContain("选择其他文件夹");
     expect(projects).toContain("自动记忆工作目录");
   });
@@ -172,18 +182,80 @@ describe("GeminiWeb component", () => {
     expect(html).not.toContain("OAuth 凭据");
     expect(html).not.toContain("other-project");
 
-    const dual = { ...runningStatus, localMcpUrl: "http://127.0.0.1:38450/mcp",
-      presetTasks: [{task_id: "gb-task-test", preset: "cargo-test", state: "running" as const,
+    const dual: WebBridgeStatus = {
+      ...runningStatus,
+      webRunning: true,
+      localRunning: true,
+      localFolder: "D:\\work\\studio",
+      localPermissionLevel: "approval",
+      localAutoStart: false,
+      localMcpUrl: "http://127.0.0.1:38450/mcp",
+      recentFolders: [...runningStatus.recentFolders, "D:\\work\\studio"],
+      localPending: [{ ...runningStatus.pending[0], id: "studio-approval", path: "studio-review.txt" }],
+      localRecentChanges: [{ ...runningStatus.recentChanges[0], id: "studio-change", path: "studio-change.txt" }],
+      localLogs: [{ tsMs: 1300, message: "MCP 工具调用: studio_command" }],
+      presetTasks: [{ task_id: "gb-task-test", preset: "web-preset", state: "running",
         terminal: false, exit_code: null, created_at_ms: 1000, finished_at_ms: null,
-        cancellation_requested: false, stdout_bytes: 2048, stderr_bytes: 0}] };
+        cancellation_requested: false, stdout_bytes: 2048, stderr_bytes: 0 }],
+    };
+    dual.localPresetTasks = [{ ...dual.presetTasks![0], task_id: "studio-task", preset: "studio-preset" }];
     const dualWeb = renderToStaticMarkup(<GeminiWeb initialStatus={dual} />);
-    expect(dualWeb).toContain("AI Studio 本机直连已运行");
-    expect(dualWeb).toContain("工程任务（1）");
+    expect(dualWeb).toContain('aria-label="Web 工作目录"');
+    expect(dualWeb).toContain("D:\\work\\demo");
+    expect(dualWeb).toContain("web-preset");
+    expect(dualWeb).toContain("停止 Web 桥接");
     expect(dualWeb).toContain("取消任务");
+    expect(dualWeb).toContain("ABC-234");
+    expect(dualWeb).toContain("notes.txt");
+    expect(dualWeb).toContain("README.md");
+    expect(dualWeb).toContain('AI Studio</span><span class="wb-page-badge" aria-label="1 项待审批">1');
+    for (const localText of ["D:\\work\\studio", "studio-review.txt", "studio-change.txt", "studio_command", "studio-preset", "停止直连"]) {
+      expect(dualWeb).not.toContain(localText);
+    }
+
     const dualStudio = renderToStaticMarkup(<GeminiWeb initialStatus={dual} initialPage="aistudio" />);
+    expect(dualStudio).toContain('aria-label="AI Studio 工作目录"');
+    expect(dualStudio).toContain("AI Studio 本机直连已就绪");
+    expect(dualStudio).toContain("D:\\work\\studio");
     expect(dualStudio).toContain("http://127.0.0.1:38450/mcp");
+    expect(dualStudio).toContain("复制扩展连接地址");
     expect(dualStudio).toContain("复制 Bearer 口令");
-    expect(dualStudio).toContain("停止全部");
+    expect(dualStudio).toContain("停止直连");
+    expect(dualStudio).toContain("打包项目上下文");
+    expect(dualStudio).toContain("打包上下文");
+    expect(dualStudio).not.toContain("打包范围");
+    expect(dualStudio).not.toContain("wb-local-details");
+    expect(dualStudio).toContain("全审批");
+    expect(dualStudio).toContain("studio-review.txt");
+    expect(dualStudio).toContain("studio-change.txt");
+    expect(dualStudio).toContain("studio_command");
+    expect(dualStudio).toContain("studio-preset");
+    expect(dualStudio).toContain("撤销");
+    expect(dualStudio).toContain('Web 桥接</span><span class="wb-page-badge" aria-label="2 项待审批">2');
+    expect(dualStudio.indexOf("AI Studio 本机直连已就绪")).toBeLessThan(dualStudio.indexOf("实时流水"));
+    for (const webText of ["D:\\work\\demo", "ABC-234", "notes.txt", "README.md", "read_files", "web-preset", "停止 Web 桥接"]) {
+      expect(dualStudio).not.toContain(webText);
+    }
+
+    const studioProjects = renderToStaticMarkup(
+      <GeminiWeb initialStatus={dual} initialPage="aistudio" initialModal="projects" />,
+    );
+    expect(studioProjects).toContain("切换 AI Studio 工作目录");
+    expect(studioProjects).toContain("移除记忆目录 D:\\work\\demo");
+    expect(studioProjects).toMatch(/D:\\work\\studio<\/span>.*?aria-current="true"/);
+
+    const studioSettings = renderToStaticMarkup(
+      <GeminiWeb initialStatus={dual} initialPage="aistudio" initialModal="settings" />,
+    );
+    expect(studioSettings).toContain("AI Studio 本机直连权限模式");
+    expect(studioSettings).toContain("启动软件时自动开启 AI Studio 本机直连");
+    expect(studioSettings).toMatch(/aria-checked="true"[^>]*>全审批/);
+
+    const diagnostics = renderToStaticMarkup(<GeminiWeb initialStatus={dual} initialModal="diagnostics" />);
+    expect(diagnostics).toContain("[Web] MCP 工具调用: read_files");
+    expect(diagnostics).toContain("[AI Studio] MCP 工具调用: studio_command");
+    expect(diagnostics).toContain('aria-label="日志通道"');
+    expect(diagnostics.indexOf("[AI Studio] MCP")).toBeLessThan(diagnostics.indexOf("[Web] MCP"));
 
     const reconnecting = renderToStaticMarkup(<GeminiWeb initialStatus={{
       ...runningStatus,
@@ -225,25 +297,46 @@ describe("GeminiWeb component", () => {
     };
 
     const localHtml = renderToStaticMarkup(
-      <GeminiWeb initialStatus={localStatus} />,
+      <GeminiWeb initialStatus={localStatus} initialPage="aistudio" />,
     );
+    expect(localHtml).toContain("AI Studio 本机直连已就绪");
     expect(localHtml).toContain("打包项目上下文");
-    expect(localHtml).toContain("浏览器扩展本机直连");
+    expect(localHtml).toContain("打包上下文");
     expect(localHtml).toContain("复制扩展连接地址");
     expect(localHtml).toContain("复制 Bearer 口令");
     expect(localHtml).toContain("http://127.0.0.1:54321/mcp");
+    expect(localHtml).not.toContain("打包范围");
+    expect(localHtml).not.toContain("浏览器扩展本机直连");
     expect(localHtml).not.toContain("OAuth 凭据");
-    expect(localHtml).not.toContain("实时流水");
+    expect(localHtml).toContain("实时流水");
+
+    const contextModal = renderToStaticMarkup(
+      <GeminiWeb initialStatus={localStatus} initialPage="aistudio" initialModal="context" />,
+    );
+    expect(contextModal).toContain("打包项目上下文");
+    expect(contextModal).toContain("整个工作目录");
+    expect(contextModal).toContain("指定子目录");
+    expect(contextModal).toContain("Git 未提交改动");
+    expect(contextModal).toContain("完整代码（带行号）");
+    expect(contextModal).toContain("目录树和符号大纲");
+    expect(contextModal).toContain("生成上下文");
+    expect(contextModal).toContain("复制工作区速览");
+
+    const emptyContextModal = renderToStaticMarkup(
+      <GeminiWeb initialPage="aistudio" initialModal="context" />,
+    );
+    expect(emptyContextModal).toContain("请先选择工作目录后再打包上下文");
+    expect(emptyContextModal).toContain("选择工作目录");
 
     const localSettings = renderToStaticMarkup(
-      <GeminiWeb initialStatus={localStatus} initialModal="settings" />,
+      <GeminiWeb initialStatus={localStatus} initialPage="aistudio" initialModal="settings" />,
     );
-    expect(localSettings).toContain("AI Studio 本机回环设置");
+    expect(localSettings).toContain("AI Studio 本机直连");
     expect(localSettings).not.toContain("OAuth 凭据");
     expect(localSettings).not.toContain("Tailscale 引擎");
     const alternatePage = renderToStaticMarkup(<GeminiWeb initialStatus={localStatus} initialPage="web" />);
     expect(alternatePage).toContain("D:\\work\\demo");
-    expect(alternatePage).toContain("切换并启动 Web 桥接");
+    expect(alternatePage).toContain("启动 Web 桥接");
     expect(alternatePage).not.toContain("打包范围");
 
     const loginHtml = renderToStaticMarkup(<GeminiWeb initialStatus={{
@@ -373,7 +466,8 @@ it("keeps automatic startup failures visible when no bridge is listening", () =>
   const html = renderToStaticMarkup(
     <WebBridgeDiagnosticsModal
       status={null}
-      idleLogs={[{ tsMs: 1000, message: "自动启动失败：本机端口无法绑定" }]}
+      idleLogs={[]}
+      localIdleLogs={[{ tsMs: 1000, message: "自动启动失败：本机端口无法绑定" }]}
       statusUnavailable={false}
       busy={false}
       copiedUrl={false}
@@ -384,5 +478,51 @@ it("keeps automatic startup failures visible when no bridge is listening", () =>
     />,
   );
   expect(html).toContain("本地桥接服务已停止");
-  expect(html).toContain("自动启动失败：本机端口无法绑定");
+  expect(html).toContain("[AI Studio] 自动启动失败：本机端口无法绑定");
+});
+
+it("renders shell approval cards expanded without batch-approve", () => {
+  const shellPendingStatus: WebBridgeStatus = {
+    webRunning: true,
+    localRunning: false,
+    port: 54321,
+    folder: "D:\\work\\demo",
+    recentFolders: [],
+    rememberFolders: true,
+    permissionLevel: "directReadWrite",
+    shellAutoApprove: false,
+    allowListFiles: true,
+    autoStart: false,
+    presets: [],
+    tunnel: {
+      mode: "tailscale",
+      state: "ready",
+      publicBaseUrl: "https://demo.ts.net",
+      detail: null,
+      severity: null,
+    },
+    mcpUrl: "https://demo.ts.net/mcp",
+    pendingOAuth: [],
+    approvedClients: [],
+    pending: [
+      {
+        id: "gb-cmd-1",
+        action: "shell",
+        path: "src",
+        before: null,
+        after: "cargo test --lib",
+        createdAtMs: 1000,
+        expiresAtMs: Date.now() + 120_000,
+      },
+    ],
+    recentChanges: [],
+    logs: [],
+  };
+
+  const html = renderToStaticMarkup(<GeminiWeb initialStatus={shellPendingStatus} />);
+  expect(html).toContain("执行命令");
+  expect(html).toContain("cargo test --lib");
+  expect(html).toContain("批准执行");
+  expect(html).toContain("全部拒绝");
+  expect(html).not.toContain("全部批准");
 });
