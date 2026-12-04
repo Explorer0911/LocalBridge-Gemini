@@ -56,9 +56,9 @@ Web 和 AI Studio 端点共享工程环境，但不共享认证凭据。公网�
 2. 获取程序：可在 [Releases](../../releases) 下载维护者发布的便携版 `GeminiWebBridge.exe`，或按下文从源码构建。
 3. 便携运行：双击 `GeminiWebBridge.exe` 即可使用，无需安装。首次运行会自动将内置 Tailscale 辅助程序及运行资源解包到当前用户的应用数据目录。执行具体编译/测试命令仍需本机已安装对应工具链。
 4. 选择工作目录与了解界面：
-   - **顶部导航**：在 **「Web 桥接」** 与 **「AI Studio」** 两个标签页之间切换；右上角提供 **「设置」** 与 **「诊断」**。
-   - **当前工作目录栏**：位于导航下方，显示当前授权目录与权限模式。首次使用点击右侧 **「切换」** 选择本地工程目录（支持运行中热切换与历史目录记忆）。
-   - **页面相关设置**：点击右上角 **「设置」** 时，公共项（权限模式、通用与安全、预设命令白名单）始终可见；**Tailscale 与 OAuth 设置**在「Web 桥接」页打开设置时显示，**AI Studio 端口与扩展 Origin 设置**在「AI Studio」页打开设置时显示。
+   - **顶部导航与首屏焦点**：默认停留在 **「Web 桥接」** 标签页，可在 **「Web 桥接」** 与 **「AI Studio」** 之间切换；右上角提供 **「设置」** 与 **「诊断」**，顶部并展示当前服务与通道状态指示。
+   - **当前工作目录栏**：位于导航下方，显示当前授权目录、权限模式及 `自启` / `免审批` 等紧凑状态摘要。首次使用点击右侧 **「切换」** 选择本地工程目录（支持运行中热切换与历史目录记忆）。
+   - **通道自启隔离与页面相关设置**：Web 桥接自启开关与 **AI Studio 本机直连** 自启开关已独立隔离，默认不自动拉起 AI Studio 本机直连，仅在明确开启时按需启动。点击右上角 **「设置」** 时，公共项（权限模式、通用与安全、预设命令白名单）始终可见；**Tailscale 与 OAuth 设置**在「Web 桥接」页打开设置时显示，**AI Studio 端口与扩展 Origin 设置**在「AI Studio」页打开设置时显示。
 
 ### 方式一：Gemini Web / Task（官方自定义 MCP 应用）
 
@@ -153,7 +153,9 @@ Web 和 AI Studio 端点共享工程环境，但不共享认证凭据。公网�
 
 ## 从源码构建
 
-开发环境：Windows x64、Node.js 24、Rust MSVC 工具链（项目声明 Rust 1.85 起）、Visual Studio C++ Build Tools、Python 3、Go 1.27.4 或满足 go.mod 的兼容版本；系统需要 .NET Framework 4.x C# 编译器。
+开发环境：Windows x64、Node.js 24、Rust MSVC 工具链（项目声明 Rust 1.85 起）、Visual Studio C++ Build Tools、Python 3；若需自行重新编译内置 Tailscale 侧车，则需准备 Go 1.27.4 或满足 `go.mod` 的兼容版本（未安装 Go 时构建脚本会自动复用仓库内预构建的 `runtime/tailscale-funnel/tsnet-funnel.exe`）；系统需要 .NET Framework 4.x C# 编译器。
+
+可直接双击仓库根目录的 `一键构建.bat` 运行完整流水线（支持 `--skip-tests` 与 `--no-exe` 参数），或在终端执行以下命令：
 
 ```powershell
 git clone https://github.com/Explorer0911/LocalBridge-Gemini.git
@@ -175,7 +177,7 @@ $p = Start-Process -FilePath ..\Portable\GeminiWebBridge.exe -ArgumentList '--ve
 $p.ExitCode
 ```
 
-退出码 0 表示校验通过。Release 优化编译可能耗时较长；不要在编译过程中关闭命令窗口。
+退出码 0 表示校验通过。Release 优化编译可能耗时较长；不要在编译过程中关闭命令窗口。最新便携版发布与校验信息见 [Releases](../../releases)（当前便携版 `v0.1.5-portable` 的 `GeminiWebBridge-v0.1.5-portable-x64.exe` SHA-256 为 `DED3E7E0F65E9982F21C6D9AD9898AEEB6C3D12E4A1B9611B94C86B74995C8B1`）。
 
 更多接入、设置、排障与开发验证说明见 [详细使用指南](GEMINI.md)，版本变化见 [CHANGELOG.md](CHANGELOG.md)。
 
