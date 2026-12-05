@@ -69,7 +69,7 @@ mod tests {
             .unwrap()
             .as_nanos();
         let state_path = std::env::temp_dir().join(format!(
-            "localbridge-control-plane-owner-{}-{nonce}.json",
+            "geminibridge-control-plane-owner-{}-{nonce}.json",
             std::process::id()
         ));
         let control_plane =

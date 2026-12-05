@@ -41,7 +41,8 @@ use crate::credentials::SecretString;
 const CONFIG_FILE_NAME: &str = "gemini-web-bridge.json";
 const OAUTH_STORE_FILE_NAME: &str = "gemini-web-oauth.json";
 const WEB_SESSION_STORE: &str = "gemini-web-sessions.json";
-const LOCAL_SESSION_STORE: &str = "gemini-local-sessions.json";
+const LOCAL_SESSION_STORE: &str = "webridge-local-sessions.json";
+const DEEPSEEK_SESSION_STORE: &str = "webridge-deepseek-sessions.json";
 const MAX_CONCURRENT_CONNS: usize = 16;
 const MAX_LOG_ENTRIES: usize = 40;
 const MAX_RECENT_FOLDERS: usize = 12;
@@ -52,6 +53,7 @@ pub(crate) enum BridgeChannel {
     #[default]
     Web,
     Local,
+    DeepSeek,
 }
 
 impl BridgeChannel {
@@ -59,6 +61,7 @@ impl BridgeChannel {
         match self {
             Self::Web => "Web 桥接",
             Self::Local => "AI Studio 本机直连",
+            Self::DeepSeek => "DeepSeek Web 本机直连",
         }
     }
 }
@@ -69,6 +72,9 @@ pub(crate) struct SavedWebBridgeConfig {
     pub(crate) folder: String,
     local_folder: Option<String>,
     local_permission_level: Option<PermissionLevel>,
+    deepseek_folder: Option<String>,
+    deepseek_permission_level: Option<PermissionLevel>,
+    deepseek_auto_start: Option<bool>,
     local_auto_start: Option<bool>,
     #[serde(default)]
     pub(crate) recent_folders: Vec<String>,
@@ -82,6 +88,7 @@ pub(crate) struct SavedWebBridgeConfig {
     pub(crate) shell_auto_approve: bool,
     #[serde(default)]
     local_shell_auto_approve: Option<bool>,
+    deepseek_shell_auto_approve: Option<bool>,
     pub(crate) allow_list_files: bool,
     pub(crate) wake_on_approval: bool,
     #[serde(default)]
@@ -89,6 +96,10 @@ pub(crate) struct SavedWebBridgeConfig {
     #[serde(default)]
     pub(crate) preferred_port: Option<u16>,
     pub(crate) local_port: u16,
+    #[serde(default = "default_deepseek_port")]
+    pub(crate) deepseek_port: u16,
+    #[serde(default)]
+    pub(crate) deepseek_extension_origin: Option<String>,
     pub(crate) extension_origin: Option<String>,
     #[serde(default)]
     pub(crate) presets: Vec<PresetCommand>,
@@ -112,6 +123,7 @@ impl SavedWebBridgeConfig {
         match channel {
             BridgeChannel::Web => self.folder = folder.to_owned(),
             BridgeChannel::Local => self.local_folder = Some(folder.to_owned()),
+            BridgeChannel::DeepSeek => self.deepseek_folder = Some(folder.to_owned()),
         }
         if self.remember_folders {
             record_recent_folder(self, folder);
@@ -125,6 +137,9 @@ impl Default for SavedWebBridgeConfig {
             folder: String::new(),
             local_folder: None,
             local_permission_level: None,
+            deepseek_folder: None,
+            deepseek_permission_level: None,
+            deepseek_auto_start: None,
             local_auto_start: None,
             recent_folders: Vec::new(),
             remember_folders: true,
@@ -134,12 +149,15 @@ impl Default for SavedWebBridgeConfig {
             permission_level: PermissionLevel::AutoRead,
             shell_auto_approve: false,
             local_shell_auto_approve: None,
+            deepseek_shell_auto_approve: None,
             allow_list_files: true,
             wake_on_approval: true,
             auto_start: false,
             preferred_port: None,
             local_port: default_local_port(),
+            deepseek_port: default_deepseek_port(),
             extension_origin: None,
+            deepseek_extension_origin: None,
             presets: Vec::new(),
         }
     }
@@ -151,6 +169,12 @@ pub(crate) struct StartConfig {
     folder: String,
     #[serde(default)]
     local_folder: Option<String>,
+    #[serde(default)]
+    deepseek_folder: Option<String>,
+    #[serde(default)]
+    deepseek_permission_level: Option<PermissionLevel>,
+    #[serde(default)]
+    deepseek_auto_start: Option<bool>,
     #[serde(default)]
     local_permission_level: Option<PermissionLevel>,
     #[serde(default)]
@@ -168,6 +192,7 @@ pub(crate) struct StartConfig {
     #[serde(default)]
     shell_auto_approve: bool,
     #[serde(default)]
+    deepseek_shell_auto_approve: Option<bool>,
     local_shell_auto_approve: Option<bool>,
     #[serde(default = "default_true")]
     allow_list_files: bool,
@@ -181,11 +206,16 @@ pub(crate) struct StartConfig {
     local_port: u16,
     #[serde(default)]
     extension_origin: Option<String>,
+    #[serde(default = "default_deepseek_port")]
+    deepseek_port: u16,
+    #[serde(default)]
+    deepseek_extension_origin: Option<String>,
 }
 
 fn default_tailscale_hostname() -> String { "gemini-bridge".to_owned() }
 
 fn default_local_port() -> u16 { 38450 }
+fn default_deepseek_port() -> u16 { 38451 }
 
 fn default_true() -> bool {
     true
@@ -203,6 +233,9 @@ impl StartConfig {
             folder: saved.folder.clone(),
             local_folder: saved.local_folder.clone(),
             local_permission_level: saved.local_permission_level,
+            deepseek_folder: saved.deepseek_folder.clone(),
+            deepseek_permission_level: saved.deepseek_permission_level,
+            deepseek_auto_start: saved.deepseek_auto_start,
             local_auto_start: saved.local_auto_start,
             tunnel_mode: saved.tunnel_mode,
             tailscale_engine: saved.tailscale_engine,
@@ -211,12 +244,15 @@ impl StartConfig {
             permission_level: saved.permission_level,
             shell_auto_approve: saved.shell_auto_approve,
             local_shell_auto_approve: saved.local_shell_auto_approve,
+            deepseek_shell_auto_approve: saved.deepseek_shell_auto_approve,
             allow_list_files: saved.allow_list_files,
             wake_on_approval: saved.wake_on_approval,
             remember_folders: saved.remember_folders,
             auto_start: saved.auto_start,
             local_port: saved.local_port,
             extension_origin: saved.extension_origin.clone(),
+            deepseek_port: saved.deepseek_port,
+            deepseek_extension_origin: saved.deepseek_extension_origin.clone(),
         }
     }
 }
@@ -595,6 +631,9 @@ impl ChannelState {
             .as_ref()
             .filter(|r| !r.stop.load(Ordering::Acquire))
     }
+    fn snapshot(&self) -> Result<(bool, Vec<LogEntry>), String> {
+        Ok((self.active().is_some(), self.log_snapshot()?))
+    }
 
     fn require_active(&self) -> Result<&Running, String> {
         self.active().ok_or_else(|| "该通道未启动".into())
@@ -615,6 +654,7 @@ impl ChannelState {
 struct Channels {
     web: ChannelState,
     local: ChannelState,
+    deepseek: ChannelState,
 }
 
 impl Channels {
@@ -622,6 +662,7 @@ impl Channels {
         match channel {
             BridgeChannel::Web => &self.web,
             BridgeChannel::Local => &self.local,
+            BridgeChannel::DeepSeek => &self.deepseek,
         }
     }
 
@@ -629,11 +670,12 @@ impl Channels {
         match channel {
             BridgeChannel::Web => &mut self.web,
             BridgeChannel::Local => &mut self.local,
+            BridgeChannel::DeepSeek => &mut self.deepseek,
         }
     }
 
     fn stop(&mut self, channel: Option<BridgeChannel>) {
-        let selected = [BridgeChannel::Web, BridgeChannel::Local]
+        let selected = [BridgeChannel::Web, BridgeChannel::Local, BridgeChannel::DeepSeek]
             .into_iter()
             .filter(|target| channel.is_none_or(|channel| *target == channel));
         for target in selected.clone() {
@@ -666,14 +708,23 @@ impl WebBridgeState {
 pub(crate) struct Status {
     web_running: bool,
     local_running: bool,
+    deepseek_running: bool,
     local_folder: String,
+    deepseek_folder: String,
     local_permission_level: PermissionLevel,
+    deepseek_permission_level: PermissionLevel,
     local_shell_auto_approve: bool,
+    deepseek_shell_auto_approve: bool,
     local_auto_start: bool,
+    deepseek_auto_start: bool,
     local_logs: Vec<LogEntry>,
+    deepseek_logs: Vec<LogEntry>,
     local_recent_changes: Vec<FileChangeRecord>,
+    deepseek_recent_changes: Vec<FileChangeRecord>,
     local_pending: Vec<Preview>,
+    deepseek_pending: Vec<Preview>,
     local_preset_tasks: Vec<Value>,
+    deepseek_preset_tasks: Vec<Value>,
     port: u16,
     folder: String,
     recent_folders: Vec<String>,
@@ -687,6 +738,7 @@ pub(crate) struct Status {
     tailscale_engine: TailscaleEngine,
     mcp_url: Option<String>,
     local_mcp_url: Option<String>,
+    deepseek_mcp_url: Option<String>,
     preset_tasks: Vec<Value>,
     #[serde(rename = "pendingOAuth")]
     pending_oauth: Vec<PendingOAuthPreview>,
@@ -702,6 +754,7 @@ pub(crate) struct StatusProjection {
     bridge: Option<Status>,
     idle_logs: Vec<LogEntry>,
     local_idle_logs: Vec<LogEntry>,
+    deepseek_idle_logs: Vec<LogEntry>,
 }
 
 fn config_file_path(app: &AppHandle) -> Result<PathBuf, String> {
@@ -788,6 +841,7 @@ fn start_bridge_inner(
     let selected: &[_] = match channel {
         Some(BridgeChannel::Web) => &[BridgeChannel::Web],
         Some(BridgeChannel::Local) => &[BridgeChannel::Local],
+        Some(BridgeChannel::DeepSeek) => &[BridgeChannel::DeepSeek],
         None if config.tunnel_mode == TunnelMode::Local => &[BridgeChannel::Local],
         None => &[BridgeChannel::Local, BridgeChannel::Web],
     };
@@ -843,6 +897,18 @@ fn start_bridge_inner(
                 saved.local_port = config.local_port;
                 (folder, permission, shell_auto)
             }
+            BridgeChannel::DeepSeek => {
+                let folder = config.deepseek_folder.as_deref().unwrap_or(&config.folder).trim();
+                let permission = config.deepseek_permission_level.unwrap_or(config.permission_level);
+                let shell_auto = config.deepseek_shell_auto_approve.unwrap_or(config.shell_auto_approve);
+                saved.deepseek_folder = Some(folder.to_owned());
+                saved.deepseek_permission_level = Some(permission);
+                saved.deepseek_shell_auto_approve = Some(shell_auto);
+                saved.deepseek_auto_start = Some(config.deepseek_auto_start.unwrap_or(false));
+                saved.deepseek_extension_origin = loopback::validate_extension_origin(config.deepseek_extension_origin.as_deref())?;
+                saved.deepseek_port = config.deepseek_port;
+                (folder, permission, shell_auto)
+            }
         };
         let workspace = open_workspace(folder)?;
         let port_hint = match channel {
@@ -851,6 +917,7 @@ fn start_bridge_inner(
                 .filter(|port| *port != saved.local_port)
                 .unwrap_or(0),
             BridgeChannel::Local => saved.local_port,
+            BridgeChannel::DeepSeek => saved.deepseek_port,
         };
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port_hint))
             .or_else(|err| match channel {
@@ -907,6 +974,10 @@ fn start_bridge_inner(
             BridgeChannel::Local => {
                 let access = loopback::Access::load(saved.extension_origin.clone())?;
                 (Endpoint::Local { access }, LOCAL_SESSION_STORE)
+            }
+            BridgeChannel::DeepSeek => {
+                let access = loopback::Access::load_deepseek(saved.deepseek_extension_origin.clone())?;
+                (Endpoint::Local { access }, DEEPSEEK_SESSION_STORE)
             }
         };
         let mut gateway = Gateway::with_session_store(
@@ -1201,7 +1272,7 @@ fn context_workspace(
         workspace.bridge_stopped = Some(Arc::clone(&r.stop));
         return Ok(workspace);
     }
-    if channel.is_none() && (channels.local.active().is_some() || channels.web.active().is_some()) {
+    if channel.is_none() && (channels.local.active().is_some() || channels.deepseek.active().is_some() || channels.web.active().is_some()) {
         return Err("工作目录已切换，请重新选择导出范围".into());
     }
     drop(channels);
@@ -1272,13 +1343,18 @@ pub(crate) async fn gemini_web_context_save(app: AppHandle, markdown: String) ->
 #[tauri::command]
 pub(crate) fn gemini_web_loopback_connection(
     state: State<'_, WebBridgeState>,
+    channel: Option<BridgeChannel>,
 ) -> Result<loopback::Connection, String> {
     let channels = state.0.lock().map_err(|_| "无法读取服务状态")?;
-    let r = channels.local.require_active()?;
+    let target = channel.unwrap_or(BridgeChannel::Local);
+    let r = channels.get(target).require_active()?;
     let Endpoint::Local { access } = r.endpoint.as_ref() else {
-        return Err("AI Studio 本机直连未启动".into());
+        return Err(format!("{}未启动", target.label()));
     };
-    Ok(access.connection(r.port))
+    Ok(match target {
+        BridgeChannel::DeepSeek => access.deepseek_connection(r.port),
+        _ => access.connection(r.port),
+    })
 }
 
 #[tauri::command]
@@ -1351,17 +1427,20 @@ pub(crate) fn gemini_web_status(
     let channels = state.0.lock().map_err(|_| "无法读取服务状态")?;
     let logs = channels.web.log_snapshot()?;
     let local_logs = channels.local.log_snapshot()?;
-    let (web, local) = (channels.web.active(), channels.local.active());
-    if web.is_none() && local.is_none() {
+    let deepseek_logs = channels.deepseek.log_snapshot()?;
+    let (web, local, deepseek) = (channels.web.active(), channels.local.active(), channels.deepseek.active());
+    if web.is_none() && local.is_none() && deepseek.is_none() {
         return Ok(StatusProjection {
             bridge: None,
             idle_logs: logs,
             local_idle_logs: local_logs,
+            deepseek_idle_logs: deepseek_logs,
         });
     }
     let saved = load_saved_config(&config_file_path(&app)?);
     let web_activity = gateway_activity(web)?;
     let local_activity = gateway_activity(local)?;
+    let _deepseek_activity = gateway_activity(deepseek)?;
     let (tunnel, pending_oauth, approved_clients) = match web.and_then(Running::web_endpoint) {
         Some((auth, tunnel)) => {
             let (pending, approved) = auth.snapshot();
@@ -1370,6 +1449,7 @@ pub(crate) fn gemini_web_status(
         None => (TunnelSnapshot::local(), Vec::new(), Vec::new()),
     };
     let local_mcp_url = local.map(|r| format!("http://127.0.0.1:{}{PUBLIC_PATH}", r.port));
+    let deepseek_mcp_url = deepseek.map(|r| format!("http://127.0.0.1:{}/deepseek{PUBLIC_PATH}", r.port));
     let mcp_url = match web {
         Some(_) if tunnel.state == "ready" => tunnel
             .public_base_url
@@ -1381,23 +1461,29 @@ pub(crate) fn gemini_web_status(
     let bridge = Status {
         web_running: web.is_some(),
         local_running: local.is_some(),
-        port: web.or(local).map_or(0, |r| r.port),
+        deepseek_running: deepseek.is_some(),
+        port: web.or(local).or(deepseek).map_or(0, |r| r.port),
         folder: saved.folder,
         local_folder: saved.local_folder.unwrap_or_default(),
+        deepseek_folder: saved.deepseek_folder.unwrap_or_default(),
         recent_folders: saved.recent_folders,
         remember_folders: saved.remember_folders,
         permission_level: saved.permission_level,
         shell_auto_approve: saved.shell_auto_approve,
         local_permission_level: saved.local_permission_level.unwrap_or_default(),
+        deepseek_permission_level: saved.deepseek_permission_level.unwrap_or_default(),
         local_shell_auto_approve: saved.local_shell_auto_approve.unwrap_or(false),
+        deepseek_shell_auto_approve: saved.deepseek_shell_auto_approve.unwrap_or(false),
         allow_list_files: saved.allow_list_files,
         auto_start: saved.auto_start,
         local_auto_start: saved.local_auto_start.unwrap_or(false),
+        deepseek_auto_start: saved.deepseek_auto_start.unwrap_or(false),
         presets: saved.presets,
         tunnel,
         tailscale_engine: saved.tailscale_engine,
         mcp_url,
         local_mcp_url,
+        deepseek_mcp_url,
         pending_oauth,
         approved_clients,
         preset_tasks: web_activity.preset_tasks,
@@ -1405,14 +1491,19 @@ pub(crate) fn gemini_web_status(
         recent_changes: web_activity.recent_changes,
         logs,
         local_preset_tasks: local_activity.preset_tasks,
+        deepseek_preset_tasks: _deepseek_activity.preset_tasks,
         local_pending: local_activity.pending,
+        deepseek_pending: _deepseek_activity.pending,
         local_recent_changes: local_activity.recent_changes,
+        deepseek_recent_changes: _deepseek_activity.recent_changes,
         local_logs,
+        deepseek_logs,
     };
     Ok(StatusProjection {
         bridge: Some(bridge),
         idle_logs: Vec::new(),
         local_idle_logs: Vec::new(),
+        deepseek_idle_logs: Vec::new(),
     })
 }
 
@@ -1436,6 +1527,7 @@ pub(crate) fn gemini_web_set_permission(
     match channel {
         BridgeChannel::Web => saved.permission_level = permission_level,
         BridgeChannel::Local => saved.local_permission_level = Some(permission_level),
+        BridgeChannel::DeepSeek => saved.deepseek_permission_level = Some(permission_level),
     }
     write_saved_config(&cfg_path, &saved)?;
     if let Some(gateway) = &mut gateway {
@@ -1471,6 +1563,7 @@ pub(crate) fn gemini_web_set_shell_auto_approve(
     match channel {
         BridgeChannel::Web => saved.shell_auto_approve = enabled,
         BridgeChannel::Local => saved.local_shell_auto_approve = Some(enabled),
+        BridgeChannel::DeepSeek => saved.deepseek_shell_auto_approve = Some(enabled),
     }
     write_saved_config(&cfg_path, &saved)?;
     if let Some(gateway) = &mut gateway {
@@ -1591,6 +1684,7 @@ pub(crate) fn gemini_web_set_auto_start(
     match channel {
         BridgeChannel::Web => saved.auto_start = enabled,
         BridgeChannel::Local => saved.local_auto_start = Some(enabled),
+        BridgeChannel::DeepSeek => saved.deepseek_auto_start = Some(enabled),
     }
     write_saved_config(&cfg_path, &saved)?;
     let message = format!("已{} {} 应用启动时自动运行", if enabled { "开启" } else { "关闭" }, channel.label());
@@ -2489,6 +2583,7 @@ mod tests {
         let status = Status {
             web_running: true,
             local_running: true,
+            deepseek_running: false,
             local_folder: r"D:\work\local".into(),
             local_permission_level: PermissionLevel::Approval,
             local_shell_auto_approve: true,
@@ -2497,6 +2592,14 @@ mod tests {
             local_recent_changes: Vec::new(),
             local_pending: Vec::new(),
             local_preset_tasks: Vec::new(),
+            deepseek_folder: String::new(),
+            deepseek_permission_level: PermissionLevel::default(),
+            deepseek_shell_auto_approve: false,
+            deepseek_auto_start: false,
+            deepseek_logs: Vec::new(),
+            deepseek_recent_changes: Vec::new(),
+            deepseek_pending: Vec::new(),
+            deepseek_preset_tasks: Vec::new(),
             port: 12345,
             folder: r"D:\work\demo".into(),
             recent_folders: vec![r"D:\work\demo".into()],
@@ -2522,6 +2625,7 @@ mod tests {
             },
             mcp_url: Some("https://demo.ts.net/mcp".into()),
             local_mcp_url: Some("http://127.0.0.1:38450/mcp".into()),
+            deepseek_mcp_url: None,
             preset_tasks: Vec::new(),
             pending_oauth: vec![PendingOAuthPreview {
                 req_id: "req-1".into(),
@@ -2773,7 +2877,7 @@ mod tests {
             LOCAL_SESSION_STORE,
             PermissionLevel::AutoRead,
         );
-        let mut channels = Channels { web, local };
+        let mut channels = Channels { web, local, deepseek: ChannelState::default() };
         let (web, local) = (&mut channels.web, &channels.local);
         let web_port = web.require_active().unwrap().port;
         let local_port = local.require_active().unwrap().port;

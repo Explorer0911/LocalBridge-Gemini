@@ -1,16 +1,16 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
-use localbridge_lib::app::{
+use webridge_lib::app::{
     DesktopLifecycle, SingleInstanceAcquire, SingleInstanceGuard, StartupMode,
     configure_desktop_startup,
 };
-use localbridge_lib::domain::UpdateCheckTrigger;
-use localbridge_lib::privilege::PrivilegeController;
-use localbridge_lib::tray::{
+use webridge_lib::domain::UpdateCheckTrigger;
+use webridge_lib::privilege::PrivilegeController;
+use webridge_lib::tray::{
     MAIN_WINDOW_LABEL, ensure_main_window, install_tray, sync_main_webview_to_client,
 };
 #[cfg(debug_assertions)]
-use localbridge_lib::{FixedWindowE2eMetricsSink, settings::SettingsStore};
+use webridge_lib::{FixedWindowE2eMetricsSink, settings::SettingsStore};
 #[cfg(debug_assertions)]
 use serde::Deserialize;
 #[cfg(debug_assertions)]
@@ -30,12 +30,12 @@ fn main() {
 
     let startup_mode = StartupMode::from_args(std::env::args_os());
     let single_instance = match SingleInstanceGuard::acquire()
-        .expect("GeminiWebBridge single-instance initialization failed")
+        .expect("WeBridge single-instance initialization failed")
     {
         SingleInstanceAcquire::Primary(primary) => primary,
         SingleInstanceAcquire::Secondary => return,
     };
-    let app = localbridge_lib::build_app()
+    let app = webridge_lib::build_app()
         .setup(move |app| {
             let lifecycle = DesktopLifecycle::new(PrivilegeController::new());
             let app_data_dir = app.path().app_data_dir()?;
@@ -51,12 +51,12 @@ fn main() {
             if startup_mode.creates_main_window_at_startup() {
                 ensure_main_window(app.handle())?;
             }
-            localbridge_lib::auto_start_web_bridge(app.handle());
+            webridge_lib::auto_start_web_bridge(app.handle());
             Ok(())
         })
         .on_window_event(handle_main_window_event)
         .build(tauri::generate_context!())
-        .expect("GeminiWebBridge 启动失败");
+        .expect("WeBridge 启动失败");
     app.run(keep_background_process_alive);
 }
 
@@ -84,7 +84,7 @@ fn handle_main_window_event(window: &tauri::Window<tauri::Wry>, event: &WindowEv
                 let _ = window.destroy();
                 return;
             }
-            localbridge_lib::shutdown_web_bridge(window.app_handle());
+            webridge_lib::shutdown_web_bridge(window.app_handle());
             let backend = lifecycle.backend_handle();
             let app = window.app_handle().clone();
             if backend.spawn_shutdown_then(move |_| app.exit(0)).is_err() {
@@ -169,10 +169,10 @@ struct FixedWindowE2eMetrics {
 #[cfg(debug_assertions)]
 const FIXED_WINDOW_E2E_METRICS_SCRIPT: &str = r#"
 (() => {
-  if (window.__LOCALBRIDGE_CSP_PROBED__ === undefined) {
-    window.__LOCALBRIDGE_CSP_PROBED__ = true;
+  if (window.__GEMINIBRIDGE_CSP_PROBED__ === undefined) {
+    window.__GEMINIBRIDGE_CSP_PROBED__ = true;
     const script = document.createElement('script');
-    script.textContent = 'window.__LOCALBRIDGE_UNTRUSTED_SCRIPT_RAN__ = true';
+    script.textContent = 'window.__GEMINIBRIDGE_UNTRUSTED_SCRIPT_RAN__ = true';
     document.head.appendChild(script);
     script.remove();
   }
@@ -185,15 +185,15 @@ const FIXED_WINDOW_E2E_METRICS_SCRIPT: &str = r#"
   const onboarding = document.querySelector('.onboarding-shell');
   const dashboardCard = dashboard ? document.querySelector('.card') : null;
   const dashboardCardStyle = dashboardCard ? getComputedStyle(dashboardCard) : null;
-  if (dashboard && window.__LOCALBRIDGE_E2E_INITIAL_DASHBOARD_SURFACE__ === undefined) {
-    window.__LOCALBRIDGE_E2E_INITIAL_DASHBOARD_SURFACE__ = {
+  if (dashboard && window.__GEMINIBRIDGE_E2E_INITIAL_DASHBOARD_SURFACE__ === undefined) {
+    window.__GEMINIBRIDGE_E2E_INITIAL_DASHBOARD_SURFACE__ = {
       overlayCount: document.querySelectorAll('.sheet-backdrop,.dialog-backdrop').length,
       background: dashboardCardStyle?.backgroundColor || null,
       borderWidth: dashboardCardStyle?.borderTopWidth || null,
       boxShadow: dashboardCardStyle?.boxShadow || null,
     };
   }
-  const initialDashboardSurface = window.__LOCALBRIDGE_E2E_INITIAL_DASHBOARD_SURFACE__ || {
+  const initialDashboardSurface = window.__GEMINIBRIDGE_E2E_INITIAL_DASHBOARD_SURFACE__ || {
     overlayCount: 0,
     background: null,
     borderWidth: null,
@@ -216,7 +216,7 @@ const FIXED_WINDOW_E2E_METRICS_SCRIPT: &str = r#"
   const settingsReplaceLefts = Array.from(document.querySelectorAll('.settings-replace'))
     .map((element) => element.getBoundingClientRect().left);
   const metrics = {
-    inlineScriptBlocked: window.__LOCALBRIDGE_UNTRUSTED_SCRIPT_RAN__ !== true,
+    inlineScriptBlocked: window.__GEMINIBRIDGE_UNTRUSTED_SCRIPT_RAN__ !== true,
     innerWidth: window.innerWidth,
     innerHeight: window.innerHeight,
     dpr: window.devicePixelRatio,
@@ -256,7 +256,7 @@ const FIXED_WINDOW_E2E_METRICS_SCRIPT: &str = r#"
 
 #[cfg(debug_assertions)]
 fn fixed_window_e2e_view() -> Option<FixedWindowE2eView> {
-    match std::env::var("LOCALBRIDGE_FIXED_WINDOW_E2E_VIEW")
+    match std::env::var("GEMINIBRIDGE_FIXED_WINDOW_E2E_VIEW")
         .ok()?
         .as_str()
     {
@@ -268,7 +268,7 @@ fn fixed_window_e2e_view() -> Option<FixedWindowE2eView> {
 
 #[cfg(debug_assertions)]
 fn run_fixed_window_e2e(view: FixedWindowE2eView) {
-    let app = localbridge_lib::build_app()
+    let app = webridge_lib::build_app()
         .setup(move |app| {
             let lifecycle = DesktopLifecycle::new(PrivilegeController::new());
             let app_data = app.path().app_data_dir()?;
@@ -281,7 +281,7 @@ fn run_fixed_window_e2e(view: FixedWindowE2eView) {
                 std::io::Error::other(format!("fixed-window E2E settings save: {error:?}"))
             })?;
             lifecycle.publish_settings_snapshot(
-                localbridge_lib::control_plane::snapshot::SettingsProjection::from_app_data(
+                webridge_lib::control_plane::snapshot::SettingsProjection::from_app_data(
                     &data, false, None,
                 ),
                 None,
@@ -314,7 +314,7 @@ fn run_fixed_window_e2e(view: FixedWindowE2eView) {
         })
         .on_window_event(handle_main_window_event)
         .build(tauri::generate_context!())
-        .expect("LocalBridge fixed-window E2E failed");
+        .expect("WeBridge fixed-window E2E failed");
     app.run(keep_background_process_alive);
 }
 
@@ -389,7 +389,7 @@ fn execute_fixed_window_e2e(
 
     let metrics = collect_fixed_window_e2e_metrics(window, view, metrics_rx)?;
     assert_fixed_window_e2e_metrics(&metrics, view)?;
-    if std::env::var_os("LOCALBRIDGE_CSP_E2E").is_some() && !metrics.inline_script_blocked {
+    if std::env::var_os("GEMINIBRIDGE_CSP_E2E").is_some() && !metrics.inline_script_blocked {
         return Err("production CSP allowed an untrusted inline script".to_string());
     }
 

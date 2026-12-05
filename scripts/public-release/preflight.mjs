@@ -193,7 +193,7 @@ async function verifyLicenseInventory() {
   const missingNpm = Object.entries(lock.packages ?? {}).filter(([key, value]) => key && !value.link && !value.license).map(([key]) => key);
   if (missingNpm.length) throw new Error(`npm lock packages missing license metadata: ${missingNpm.slice(0, 10).join(", ")}`);
   const metadata = JSON.parse(run("cargo", ["metadata", "--manifest-path", "src-tauri/Cargo.toml", "--locked", "--format-version", "1"]));
-  const missingCargo = metadata.packages.filter((pkg) => pkg.name !== "localbridge" && !pkg.license && !pkg.license_file).map((pkg) => `${pkg.name}@${pkg.version}`);
+  const missingCargo = metadata.packages.filter((pkg) => pkg.name !== "geminibridge" && !pkg.license && !pkg.license_file).map((pkg) => `${pkg.name}@${pkg.version}`);
   if (missingCargo.length) throw new Error(`Cargo packages missing license metadata: ${missingCargo.slice(0, 10).join(", ")}`);
   const notices = await readFile(resolve(root, "THIRD_PARTY_NOTICES.md"), "utf8");
   for (const marker of ["coding-tools-mcp", "tunnel-client", "Python", "Tauri", "WebView2", "aria2", "7-Zip", "jq", "curl.exe"]) {
@@ -287,7 +287,7 @@ async function exportPublicSource() {
   const violations = await verifyPublicTree(output);
   if (violations.length) throw new Error(`public source verification failed: ${JSON.stringify(violations.slice(0, 20))}`);
   git(["init", "-b", "main"], { cwd: output });
-  git(["config", "user.name", "LocalBridge Release"], { cwd: output });
+  git(["config", "user.name", "GeminiBridge Release"], { cwd: output });
   git(["config", "user.email", "release@local.invalid"], { cwd: output });
   git(["add", "."], { cwd: output });
   git(["commit", "-m", "Initial public source snapshot"], { cwd: output });

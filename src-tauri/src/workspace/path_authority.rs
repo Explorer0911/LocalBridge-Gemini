@@ -884,7 +884,7 @@ mod tests {
             .unwrap()
             .as_nanos();
         let root = std::env::temp_dir().join(format!(
-            "localbridge-schema33-path-authority-{}-{nonce}",
+            "geminibridge-schema33-path-authority-{}-{nonce}",
             std::process::id()
         ));
         std::fs::create_dir_all(&root).unwrap();

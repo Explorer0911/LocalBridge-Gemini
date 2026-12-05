@@ -1131,9 +1131,9 @@ mod tests {
     fn explicit_environment_override_supersedes_prior_removal() {
         let spec = ManagedProcessSpec::new("env-remove-test", r"C:\Windows\System32\cmd.exe")
             .unwrap()
-            .env_remove("LOCALBRIDGE_TEST_ENV")
+            .env_remove("GEMINIBRIDGE_TEST_ENV")
             .unwrap()
-            .env("localbridge_test_env", "synthetic-value")
+            .env("geminibridge_test_env", "synthetic-value")
             .unwrap();
         assert!(spec.environment_removals.is_empty());
         let block = build_environment_block(&spec.environment, &spec.environment_removals).unwrap();
@@ -1146,14 +1146,14 @@ mod tests {
         assert!(
             entries
                 .iter()
-                .any(|entry| entry == "localbridge_test_env=synthetic-value")
+                .any(|entry| entry == "geminibridge_test_env=synthetic-value")
         );
     }
 
     #[test]
     fn bounded_process_inherits_only_its_declared_output_handle() {
         let temp = std::env::temp_dir().join(format!(
-            "localbridge-handle-list-{}",
+            "geminibridge-handle-list-{}",
             NEXT_GENERATION.fetch_add(1, Ordering::Relaxed)
         ));
         fs::create_dir_all(&temp).unwrap();

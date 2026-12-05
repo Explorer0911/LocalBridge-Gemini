@@ -15,7 +15,7 @@ type Reject = Rc<RefCell<Option<PathBuf>>>;
 struct TempDir(PathBuf);
 impl TempDir {
     fn new(label: &str) -> Self {
-        let path = std::env::temp_dir().join(format!("localbridge-lb010-{label}-{}-{}", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));
+        let path = std::env::temp_dir().join(format!("webridge-lb010-{label}-{}-{}", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));
         fs::create_dir_all(&path).unwrap();
         fs::write(path.join("keep.txt"), b"keep").unwrap();
         Self(path)

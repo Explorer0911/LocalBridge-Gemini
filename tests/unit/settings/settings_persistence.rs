@@ -1,7 +1,7 @@
-use localbridge_lib::settings::{
+use webridge_lib::settings::{
     AppData, CURRENT_SETTINGS_SCHEMA_VERSION, SettingsStore, StoredSettings,
 };
-use localbridge_lib::state::{PermissionMode, Settings};
+use webridge_lib::state::{PermissionMode, Settings};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -10,7 +10,7 @@ static SEQ: AtomicU64 = AtomicU64::new(1);
 
 fn temp_dir() -> PathBuf {
     let path = std::env::temp_dir().join(format!(
-        "localbridge-lb003-settings-{}-{}",
+        "webridge-lb003-settings-{}-{}",
         std::process::id(),
         SEQ.fetch_add(1, Ordering::Relaxed)
     ));

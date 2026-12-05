@@ -292,11 +292,11 @@ struct PolicyDocument {
     workspace_registry: WorkspaceSection,
     elevated_exec: ElevatedExecSection,
     administrator_gateway: AdministratorGatewaySection,
-    localbridge_public: LocalBridgePublicSection,
+    geminibridge_public: GeminiBridgePublicSection,
 }
 
 #[derive(Debug, Deserialize)]
-struct LocalBridgePublicSection {
+struct GeminiBridgePublicSection {
     edit_tools: Vec<String>,
     full_tools: Vec<String>,
     elevated_tools: Vec<String>,
@@ -403,17 +403,17 @@ impl CapabilityPolicy {
             toml::from_str(text).map_err(|_| PolicyError::InvalidToml)?;
         validate_document(&document)?;
         let mut public_edit_allowed = document
-            .localbridge_public
+            .geminibridge_public
             .edit_tools
             .into_iter()
             .collect::<HashSet<_>>();
         let mut public_full_allowed = document
-            .localbridge_public
+            .geminibridge_public
             .full_tools
             .into_iter()
             .collect::<HashSet<_>>();
         let mut public_elevated_allowed = document
-            .localbridge_public
+            .geminibridge_public
             .elevated_tools
             .into_iter()
             .collect::<HashSet<_>>();
@@ -454,7 +454,7 @@ impl CapabilityPolicy {
         let Some(action) = classify_public_action(tool_name, arguments) else {
             return denied(
                 ToolDescriptor {
-                    name: "localbridge-public-unknown",
+                    name: "geminibridge-public-unknown",
                     capability: Capability::Unknown,
                     task_kind: TaskKind::Other,
                 },
@@ -1027,8 +1027,8 @@ fn nested_cmd_body(inner: &str) -> &str {
 
 fn is_control_plane_name(name: &str) -> bool {
     CONTROL_PLANE_NAMES.contains(&name)
-        || name.starts_with("localbridge.")
-        || name.starts_with("localbridge_")
+        || name.starts_with("geminibridge.")
+        || name.starts_with("geminibridge_")
 }
 
 fn exact_set(actual: &[String], expected: &[&str]) -> bool {
@@ -1117,19 +1117,19 @@ fn validate_document(document: &PolicyDocument) -> Result<(), PolicyError> {
         return Err(PolicyError::ContractMismatch("blocked_tools"));
     }
     let public_edit = document
-        .localbridge_public
+        .geminibridge_public
         .edit_tools
         .iter()
         .map(String::as_str)
         .collect::<HashSet<_>>();
     let public_full = document
-        .localbridge_public
+        .geminibridge_public
         .full_tools
         .iter()
         .map(String::as_str)
         .collect::<HashSet<_>>();
     let public_elevated = document
-        .localbridge_public
+        .geminibridge_public
         .elevated_tools
         .iter()
         .map(String::as_str)
@@ -1141,12 +1141,12 @@ fn validate_document(document: &PolicyDocument) -> Result<(), PolicyError> {
         || !public_elevated.is_subset(&public_core)
         || !public_edit.is_subset(&public_full)
         || !public_full.is_subset(&public_elevated)
-        || document.localbridge_public.unknown_action != "deny"
-        || document.localbridge_public.network != "deny_unreviewed"
-        || document.localbridge_public.privilege != "broker_only"
-        || document.localbridge_public.control_plane != "deny_always"
+        || document.geminibridge_public.unknown_action != "deny"
+        || document.geminibridge_public.network != "deny_unreviewed"
+        || document.geminibridge_public.privilege != "broker_only"
+        || document.geminibridge_public.control_plane != "deny_always"
     {
-        return Err(PolicyError::ContractMismatch("localbridge_public"));
+        return Err(PolicyError::ContractMismatch("geminibridge_public"));
     }
     if document.capabilities.unknown != "deny"
         || document.capabilities.process_exec_in_edit != "deny"
@@ -1210,7 +1210,7 @@ fn validate_document(document: &PolicyDocument) -> Result<(), PolicyError> {
         || document.upstream_coding_tools.listener != "loopback_ephemeral"
         || document.upstream_coding_tools.internal_auth != "runtime_generated_bearer_required"
         || document.upstream_coding_tools.direct_external_exposure
-        || document.upstream_coding_tools.authority_owner != "localbridge_guard_only"
+        || document.upstream_coding_tools.authority_owner != "geminibridge_guard_only"
     {
         return Err(PolicyError::ContractMismatch("upstream_coding_tools"));
     }
@@ -1306,7 +1306,7 @@ fn reviewed_administrator_process(arguments: &Value) -> bool {
         return false;
     };
     // An arbitrary Administrator-token executable is opaque to the PEP: it can
-    // locate LocalBridge state internally without placing that target in argv.
+    // locate GeminiBridge state internally without placing that target in argv.
     // Therefore direct process execution is intentionally limited to the one
     // frozen read-only identity diagnostic. General administrator maintenance
     // remains available through the statically reviewed shell route.
@@ -1444,11 +1444,11 @@ fn reviewed_administrator_filesystem(arguments: &Value) -> bool {
 pub(crate) fn explicit_control_plane_reference(value: &str) -> bool {
     let lower = value.to_ascii_lowercase();
     [
-        "localbridge",
-        "com.localbridge.desktop",
-        "com.localbridge.gemini.desktop",
+        "geminibridge",
+        "com.geminibridge.desktop",
+        "com.geminibridge.gemini.desktop",
         "com.geminiwebbridge.desktop",
-        "localbridge gemini",
+        "geminibridge gemini",
         "runtime-policy.toml",
         "runtime-manifest.toml",
         "startup-profile.json",
@@ -1467,8 +1467,8 @@ fn explicit_control_plane_reference_obfuscated(value: &str) -> bool {
         .flat_map(char::to_lowercase)
         .collect::<String>();
     [
-        "localbridge",
-        "comlocalbridgedesktop",
+        "geminibridge",
+        "comgeminibridgedesktop",
         "runtimepolicytoml",
         "runtimemanifesttoml",
         "startupprofilejson",
@@ -1513,7 +1513,7 @@ mod administrator_gateway_tests {
     use serde_json::json;
 
     #[test]
-    fn typed_routes_allow_administrator_os_scope_and_deny_localbridge_control_plane() {
+    fn typed_routes_allow_administrator_os_scope_and_deny_geminibridge_control_plane() {
         let whoami = reviewed_elevated_program()
             .unwrap()
             .to_string_lossy()
@@ -1532,11 +1532,11 @@ mod administrator_gateway_tests {
         })));
         assert!(!reviewed_elevated_exec(&json!({
             "operation":"shell","shell":"powershell",
-            "command":"Set-Content C:/ProgramData/LocalBridge/settings.json x",
+            "command":"Set-Content C:/ProgramData/GeminiBridge/settings.json x",
             "workdir":"C:\\Windows\\Temp","timeout_ms":1000,"max_output_bytes":4096
         })));
         assert!(!reviewed_elevated_exec(&json!({
-            "operation":"filesystem","action":"delete","path":"C:\\ProgramData\\LocalBridge",
+            "operation":"filesystem","action":"delete","path":"C:\\ProgramData\\GeminiBridge",
             "destination":null,"content_base64":null,"recursive":true
         })));
     }

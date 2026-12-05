@@ -1,6 +1,6 @@
 # Third-Party Notices
 
-LocalBridge first-party source is distributed under the MIT License in `LICENSE`. Third-party software remains under its own terms.
+GeminiBridge first-party source is distributed under the MIT License in `LICENSE`. Third-party software remains under its own terms.
 
 This inventory is verified during release preparation and finalized against the exact packaged payload/SBOM before each stable release.
 
@@ -17,9 +17,9 @@ Application/source dependencies:
 
 - Tauri 2 and Rust crates — licenses are declared by the locked Cargo dependency metadata and are verified by the release preflight.
 - React/Vite/TypeScript and npm dependencies — licenses are declared by `package-lock.json` package metadata and are verified by the release preflight.
-- Microsoft WebView2 Runtime — supplied by Windows/system installation and **not redistributed** in the LocalBridge bundle.
+- Microsoft WebView2 Runtime — supplied by Windows/system installation and **not redistributed** in the GeminiBridge bundle.
 
-Windows `curl.exe` is a system runtime dependency and is not redistributed by LocalBridge; LocalBridge resolves only `%SystemRoot%/System32/curl.exe` after its runtime capability probe.
+Windows `curl.exe` is a system runtime dependency and is not redistributed by GeminiBridge; GeminiBridge resolves only `%SystemRoot%/System32/curl.exe` after its runtime capability probe.
 
 Exact versions, source commits, binary checksums, transitive dependencies and notices are frozen by the release runtime manifest and SBOM. Where an upstream payload includes its own LICENSE/NOTICE material, that material remains with the redistributed payload.
 

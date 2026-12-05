@@ -14,7 +14,7 @@ import {
 
 function argumentsFrom(argv) {
   const options = {
-    extraHeaders: parseExtraHeaders(process.env.LOCALBRIDGE_TEST_MCP_HEADERS),
+    extraHeaders: parseExtraHeaders(process.env.GEMINIBRIDGE_TEST_MCP_HEADERS),
   };
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];

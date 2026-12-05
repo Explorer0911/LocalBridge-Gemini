@@ -1,5 +1,5 @@
 fn main() {
-    println!("cargo:rerun-if-changed=../assets/icons/gemini-web-bridge.ico");
-    println!("cargo:rerun-if-changed=../assets/icons/gemini-web-bridge-tray.ico");
+    println!("cargo:rerun-if-changed=../assets/icons/webridge.ico");
+    println!("cargo:rerun-if-changed=../assets/icons/webridge-tray.ico");
     tauri_build::build();
 }

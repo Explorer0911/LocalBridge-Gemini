@@ -585,7 +585,7 @@ mod tests {
             .unwrap_or_default()
             .as_nanos();
         std::env::temp_dir().join(format!(
-            "localbridge-workflow-checkpoint-{label}-{}-{nonce}.bin",
+            "geminibridge-workflow-checkpoint-{label}-{}-{nonce}.bin",
             std::process::id()
         ))
     }

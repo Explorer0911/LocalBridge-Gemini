@@ -17,7 +17,7 @@ impl TempDir {
             .unwrap()
             .as_nanos();
         let path = std::env::temp_dir().join(format!(
-            "localbridge-lb014-startup-{label}-{}-{nonce}",
+            "webridge-lb014-startup-{label}-{}-{nonce}",
             std::process::id()
         ));
         fs::create_dir_all(&path).unwrap();
@@ -63,7 +63,7 @@ fn background_resume_requires_auto_start_no_manual_stop_and_fresh_active_workspa
         StartupMode::Background,
         &data,
         &profile,
-        PathBuf::from(r"C:\LocalBridge"),
+        PathBuf::from(r"C:\WeBridge"),
     )
     .unwrap()
     .unwrap();
@@ -77,7 +77,7 @@ fn background_resume_requires_auto_start_no_manual_stop_and_fresh_active_workspa
             StartupMode::Background,
             &data,
             &profile,
-            PathBuf::from(r"C:\LocalBridge")
+            PathBuf::from(r"C:\WeBridge")
         )
         .unwrap()
         .unwrap_err(),
@@ -100,7 +100,7 @@ fn background_resume_is_suppressed_when_windows_login_autostart_is_disabled() {
             StartupMode::Background,
             &data,
             &profile,
-            PathBuf::from(r"C:\LocalBridge"),
+            PathBuf::from(r"C:\WeBridge"),
         )
         .unwrap()
         .unwrap_err(),
@@ -123,7 +123,7 @@ fn manual_foreground_launch_ignores_login_autostart_and_manual_stop_latch() {
         StartupMode::Foreground,
         &data,
         &profile,
-        PathBuf::from(r"C:\LocalBridge"),
+        PathBuf::from(r"C:\WeBridge"),
     )
     .unwrap()
     .unwrap();
@@ -145,7 +145,7 @@ fn no_active_workspace_never_falls_back_to_remembered_project() {
             StartupMode::Background,
             &data,
             &profile,
-            PathBuf::from(r"C:\LocalBridge")
+            PathBuf::from(r"C:\WeBridge")
         )
         .unwrap()
         .unwrap_err(),

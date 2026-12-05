@@ -13,7 +13,7 @@ fn production_update_projection_exposes_the_official_release_source() {
     assert_eq!(projection.current_version, env!("CARGO_PKG_VERSION"));
     assert_eq!(
         projection.release_url.as_deref(),
-        Some("https://github.com/zephyr7030/LocalBridge/releases")
+        Some("https://github.com/zephyr7030/WeBridge/releases")
     );
     assert!(projection.retryable);
     let serialized = serde_json::to_value(&projection).expect("update command result serializes");
@@ -21,18 +21,18 @@ fn production_update_projection_exposes_the_official_release_source() {
     assert_eq!(serialized["currentVersion"], env!("CARGO_PKG_VERSION"));
     assert_eq!(
         serialized["releaseUrl"],
-        "https://github.com/zephyr7030/LocalBridge/releases"
+        "https://github.com/zephyr7030/WeBridge/releases"
     );
 
     let release = release_projection(&crate::domain::GitHubRepository::official(), &lifecycle)
         .expect("the fixed official release URL must be allowed");
     assert_eq!(
         release.release_url,
-        "https://github.com/zephyr7030/LocalBridge/releases"
+        "https://github.com/zephyr7030/WeBridge/releases"
     );
     assert_eq!(
         serde_json::to_value(&release).expect("open-release command result serializes")["releaseUrl"],
-        "https://github.com/zephyr7030/LocalBridge/releases"
+        "https://github.com/zephyr7030/WeBridge/releases"
     );
 }
 
@@ -56,13 +56,13 @@ fn main_projection_json_contract_matches_the_frontend_fixture() {
         coding_service: Some("online"),
         onboarding_ready: Some(false),
         workspace: Some(UiWorkspaceProjection {
-            desired_path: Some("D:/project/LocalBridge".into()),
-            observed_path: Some("D:/project/LocalBridge".into()),
+            desired_path: Some("D:/project/WeBridge".into()),
+            observed_path: Some("D:/project/WeBridge".into()),
             effective: "available",
         }),
         projects: Some(vec![ProjectProjection {
             id: "workspace-1".into(),
-            path: "D:/project/LocalBridge".into(),
+            path: "D:/project/WeBridge".into(),
             active: true,
         }]),
         current_task: Some(TaskProjection {
@@ -100,7 +100,7 @@ fn main_projection_json_contract_matches_the_frontend_fixture() {
             state: "current",
             current_version: "0.1.4".into(),
             latest_version: None,
-            release_url: Some("https://github.com/zephyr7030/LocalBridge/releases".into()),
+            release_url: Some("https://github.com/zephyr7030/WeBridge/releases".into()),
             operation_id: Some("update-1".into()),
             attempt: None,
             retryable: true,
@@ -245,8 +245,8 @@ fn presentation_codes_are_stable_and_never_direct_internal_enum_names() {
         coding_service: Some("online"),
         onboarding_ready: Some(true),
         workspace: Some(UiWorkspaceProjection {
-            desired_path: Some("D:/project/LocalBridge".into()),
-            observed_path: Some("D:/project/LocalBridge".into()),
+            desired_path: Some("D:/project/WeBridge".into()),
+            observed_path: Some("D:/project/WeBridge".into()),
             effective: "available",
         }),
         projects: Some(vec![]),

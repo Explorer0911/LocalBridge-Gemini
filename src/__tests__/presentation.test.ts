@@ -58,14 +58,14 @@ describe("LB-015 presentation", () => {
     const reconciling = {
       pathAuthority: "workspace",
       workspaceStatus: "ready",
-      workspace: { desiredPath: "D:/project/LocalBridge", observedPath: null, effective: "unavailable" },
+      workspace: { desiredPath: "D:/project/WeBridge", observedPath: null, effective: "unavailable" },
     };
-    expect(workspaceDisplayText(reconciling as unknown as Parameters<typeof workspaceDisplayText>[0])).toBe("D:/project/LocalBridge（正在收敛）");
+    expect(workspaceDisplayText(reconciling as unknown as Parameters<typeof workspaceDisplayText>[0])).toBe("D:/project/WeBridge（正在收敛）");
     expect(workspaceDisplayText({ ...reconciling, pathAuthority: "administrator" } as unknown as Parameters<typeof workspaceDisplayText>[0])).toBe("全目录访问");
     expect(workspaceDisplayText({
       ...reconciling,
-      workspace: { ...reconciling.workspace, observedPath: "D:/project/LocalBridge", effective: "available" },
-    } as unknown as Parameters<typeof workspaceDisplayText>[0])).toBe("D:/project/LocalBridge");
+      workspace: { ...reconciling.workspace, observedPath: "D:/project/WeBridge", effective: "available" },
+    } as unknown as Parameters<typeof workspaceDisplayText>[0])).toBe("D:/project/WeBridge");
   });
   it("renders typed update lifecycle without guessing availability", () => {
     const base = { currentVersion: "1.0.0", latestVersion: null, releaseUrl: "https://github.com/owner/repo/releases", operationId: null, attempt: null, retryable: true };

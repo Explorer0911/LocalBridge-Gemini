@@ -18,9 +18,9 @@ pub mod tunnel;
 pub mod workspace;
 mod web_bridge;
 
-pub const PRODUCT_NAME: &str = "GeminiBridge";
+pub const PRODUCT_NAME: &str = "WeBridge";
 
-macro_rules! localbridge_invoke_handler {
+macro_rules! webridge_invoke_handler {
     ($($extra:path),* $(,)?) => {
         tauri::generate_handler![
             commands::ui::get_main_projection,
@@ -114,12 +114,12 @@ fn fixed_window_e2e_report(
 
 #[cfg(debug_assertions)]
 pub fn build_app() -> tauri::Builder<tauri::Wry> {
-    tauri::Builder::default().manage(web_bridge::WebBridgeState::default()).invoke_handler(localbridge_invoke_handler![fixed_window_e2e_report])
+    tauri::Builder::default().manage(web_bridge::WebBridgeState::default()).invoke_handler(webridge_invoke_handler![fixed_window_e2e_report])
 }
 
 #[cfg(not(debug_assertions))]
 pub fn build_app() -> tauri::Builder<tauri::Wry> {
-    tauri::Builder::default().manage(web_bridge::WebBridgeState::default()).invoke_handler(localbridge_invoke_handler![])
+    tauri::Builder::default().manage(web_bridge::WebBridgeState::default()).invoke_handler(webridge_invoke_handler![])
 }
 
 pub fn auto_start_web_bridge(app: &tauri::AppHandle) {

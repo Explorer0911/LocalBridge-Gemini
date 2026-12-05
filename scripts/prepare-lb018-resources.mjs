@@ -29,7 +29,7 @@ if (/cloudflared|cloudflare managed/i.test(manifest)) throw new Error("runtime-m
 run(process.execPath, [resolve(root, "scripts/prepare-toolbox.mjs")]);
 run(process.execPath, [resolve(root, "scripts/build-tsnet-funnel.mjs")]);
 const stage = resolve(root, "src-tauri/target/release-stage");
-const stagedBroker = resolve(stage, "localbridge-privileged-broker.exe");
+const stagedBroker = resolve(stage, "geminibridge-privileged-broker.exe");
 mkdirSync(stage, { recursive: true });
 // Tauri's build script requires the declared resource to exist even before
 // the broker is linked. Never overwrite a valid staged broker with an empty file.
@@ -37,8 +37,8 @@ if (!existsSync(stagedBroker)) writeFileSync(stagedBroker, Buffer.alloc(0));
 if (values["portable-resources-only"]) {
   console.log("LB018_PORTABLE_RESOURCES=READY broker=deferred-to-unified-build");
 } else {
-  run("cargo", ["build", "--manifest-path", "src-tauri/Cargo.toml", "--locked", "--release", "--bin", "localbridge-privileged-broker"]);
-  const broker = resolve(root, "src-tauri/target/release/localbridge-privileged-broker.exe");
+  run("cargo", ["build", "--manifest-path", "src-tauri/Cargo.toml", "--locked", "--release", "--bin", "geminibridge-privileged-broker"]);
+  const broker = resolve(root, "src-tauri/target/release/geminibridge-privileged-broker.exe");
   if (!existsSync(broker) || statSync(broker).size === 0) throw new Error("release privileged broker was not built");
   if (!readFileSync(broker).equals(readFileSync(stagedBroker))) copyFileSync(broker, stagedBroker);
   console.log("LB018_RELEASE_RESOURCES=PASS broker=release runtime=install-root toolbox=pinned cloudflared=false");

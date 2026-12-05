@@ -249,7 +249,7 @@ fn current_broker_executable() -> Result<PathBuf, DesktopStartupError> {
         .ok()
         .and_then(|path| {
             path.parent()
-                .map(|parent| parent.join("localbridge-privileged-broker.exe"))
+                .map(|parent| parent.join("geminibridge-privileged-broker.exe"))
         })
         .ok_or(DesktopStartupError::InstallRootUnavailable)
 }

@@ -45,7 +45,7 @@ impl ToolRegistry {
 pub(crate) fn public_tool_schema(name: &str) -> Value {
     let (description, input_schema) = match name {
         "workspace_context" => (
-            "Return stable LocalBridge workspace/runtime context.",
+            "Return stable GeminiBridge workspace/runtime context.",
             json!({
                 "type":"object",
                 "properties":{
@@ -55,7 +55,7 @@ pub(crate) fn public_tool_schema(name: &str) -> Value {
             }),
         ),
         "agent_workflow" => (
-            "Run a LocalBridge engineering workflow using stable actions. Resume after MCP reconnect requires both the returned task_id and adoption_token; an execution with an active owner cannot be transferred. Other actions may use objective/path/directory_changes/patch/commands as permitted by policy.",
+            "Run a GeminiBridge engineering workflow using stable actions. Resume after MCP reconnect requires both the returned task_id and adoption_token; an execution with an active owner cannot be transferred. Other actions may use objective/path/directory_changes/patch/commands as permitted by policy.",
             json!({
                 "type":"object",
                 "properties":{
@@ -102,7 +102,7 @@ pub(crate) fn public_tool_schema(name: &str) -> Value {
             }),
         ),
         "filesystem" => (
-            "Perform bounded LocalBridge-owned filesystem operations. Action-specific required fields are enforced by the server; search matches names and metadata, while search_content searches UTF-8 file contents; replace and patch are identity-bound edits.",
+            "Perform bounded GeminiBridge-owned filesystem operations. Action-specific required fields are enforced by the server; search matches names and metadata, while search_content searches UTF-8 file contents; replace and patch are identity-bound edits.",
             json!({
                 "type":"object",
                 "properties":{
@@ -121,7 +121,7 @@ pub(crate) fn public_tool_schema(name: &str) -> Value {
                     "expected_sha256":{"type":"string","minLength":64,"maxLength":64,"description":"Required for replace; identifies the exact source bytes."},
                     "old":{"type":"string","minLength":1,"description":"Required for replace; must occur exactly once."},
                     "new":{"type":"string","description":"Required for replace."},
-                    "patch":{"type":"string","minLength":1,"description":"Required for patch; uses the LocalBridge patch envelope and modifies exactly one file per request."},
+                    "patch":{"type":"string","minLength":1,"description":"Required for patch; uses the GeminiBridge patch envelope and modifies exactly one file per request."},
                     "expected_files":{"type":"object","additionalProperties":{"type":"string","minLength":64,"maxLength":64},"description":"Optional path-to-SHA-256 preconditions for patch."},
                     "pattern":{"type":"string","minLength":1,"description":"Required for search and search_content; search matches names, search_content matches literal UTF-8 text."},
                     "case_sensitive":{"type":"boolean","default":true,"description":"Used by search_content only."},
@@ -145,7 +145,7 @@ pub(crate) fn public_tool_schema(name: &str) -> Value {
             exec_command_input_schema(),
         ),
         "command_control" => (
-            "Read, write, poll, or terminate an owned LocalBridge command session. Adopt requires an orphaned execution and its one-time adoption_token; it cannot take over another active owner.",
+            "Read, write, poll, or terminate an owned GeminiBridge command session. Adopt requires an orphaned execution and its one-time adoption_token; it cannot take over another active owner.",
             json!({
                 "type":"object",
                 "properties":{
@@ -155,7 +155,7 @@ pub(crate) fn public_tool_schema(name: &str) -> Value {
                     "output_ref":{"type":"string","minLength":1,"description":"Required for read."},
                     "chars":{"type":"string","minLength":1,"description":"Required for write."},
                     "signal":{"type":"string","enum":["TERM","KILL","INT"],"description":"Optional kill signal; defaults to TERM."},
-                    "wait_ms":{"type":"integer","minimum":0,"maximum":30000,"description":format!("Server-side wait target for poll/write/kill. Under a responsive local runtime LocalBridge returns within wait_ms plus at most {COMMAND_CONTROL_TRANSPORT_HEADROOM_MS}ms transport headroom; the budget is end-to-end and is not reset per socket stage.")},
+                    "wait_ms":{"type":"integer","minimum":0,"maximum":30000,"description":format!("Server-side wait target for poll/write/kill. Under a responsive local runtime GeminiBridge returns within wait_ms plus at most {COMMAND_CONTROL_TRANSPORT_HEADROOM_MS}ms transport headroom; the budget is end-to-end and is not reset per socket stage.")},
                     "stream":{"type":"string","enum":["stdout","stderr"],"description":"Optional read stream."},
                     "offset":{"type":"integer","minimum":0,"description":"Optional read byte offset."},
                     "limit":{"type":"integer","minimum":1,"maximum":1048576,"description":"Optional read byte limit."}
@@ -165,7 +165,7 @@ pub(crate) fn public_tool_schema(name: &str) -> Value {
             }),
         ),
         "task_control" => (
-            "List, read, or cancel LocalBridge tasks and detached executions.",
+            "List, read, or cancel GeminiBridge tasks and detached executions.",
             json!({
                 "type":"object",
                 "properties":{
@@ -177,7 +177,7 @@ pub(crate) fn public_tool_schema(name: &str) -> Value {
             }),
         ),
         "git_workflow" => (
-            "Run a stable LocalBridge Git workflow action. blame requires path; status/diff/log/show default path to the active project. Action-specific optional fields are documented on each property.",
+            "Run a stable GeminiBridge Git workflow action. blame requires path; status/diff/log/show default path to the active project. Action-specific optional fields are documented on each property.",
             json!({
                 "type":"object",
                 "properties":{
@@ -227,7 +227,7 @@ pub(crate) fn public_tool_schema(name: &str) -> Value {
             }),
         ),
         "view_image" => (
-            "Inspect a workspace image through the stable LocalBridge image contract.",
+            "Inspect a workspace image through the stable GeminiBridge image contract.",
             json!({
                 "type":"object",
                 "properties":{

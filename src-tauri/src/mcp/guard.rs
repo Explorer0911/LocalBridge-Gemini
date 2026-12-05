@@ -89,7 +89,7 @@ impl fmt::Display for GuardError {
         match self {
             Self::Denied(denied) => write!(
                 f,
-                "MCP call denied by LocalBridge policy: {:?}",
+                "MCP call denied by GeminiBridge policy: {:?}",
                 denied.reason
             ),
             Self::Runtime(error) => write!(f, "MCP runtime call failed: {error}"),

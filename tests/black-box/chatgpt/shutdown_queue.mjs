@@ -3,7 +3,7 @@ import { ChatGptMcpClient } from "./client.mjs";
 
 const client = new ChatGptMcpClient({
   endpoint: process.argv[2],
-  extraHeaders: JSON.parse(process.env.LOCALBRIDGE_TEST_MCP_HEADERS),
+  extraHeaders: JSON.parse(process.env.GEMINIBRIDGE_TEST_MCP_HEADERS),
   timeoutMs: 30_000,
 });
 const call = (name, args, requestId) => client.execute({

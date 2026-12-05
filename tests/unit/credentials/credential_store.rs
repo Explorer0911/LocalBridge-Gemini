@@ -4,7 +4,7 @@ use std::ffi::c_void;
 use std::mem::zeroed;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use localbridge_lib::credentials::{
+use webridge_lib::credentials::{
     CredentialStore, CredentialStoreError, SecretString, WINDOWS_CREDENTIAL_BACKEND,
     WINDOWS_CREDENTIAL_BACKEND_VERSION, WindowsCredentialStore,
 };
@@ -13,7 +13,7 @@ use windows_sys::Win32::Security::Credentials::{
 };
 
 static SEQ: AtomicU64 = AtomicU64::new(1);
-const TARGET_PREFIX: &str = "LocalBridge/RuntimeApiKey/";
+const TARGET_PREFIX: &str = "WeBridge/RuntimeApiKey/";
 
 fn unique_id(label: &str) -> String {
     format!(

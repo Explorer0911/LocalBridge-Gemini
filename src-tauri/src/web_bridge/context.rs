@@ -389,7 +389,7 @@ pub(super) fn save_markdown(markdown: &str, owner: usize) -> Result<bool, String
         return Err("没有可保存的上下文，或内容超过大小上限".into());
     }
     let mut path = [0u16; 1024];
-    for (slot, code) in path.iter_mut().zip("localbridge-context.md".encode_utf16()) {
+    for (slot, code) in path.iter_mut().zip("geminibridge-context.md".encode_utf16()) {
         *slot = code;
     }
     let filter: Vec<u16> = "Markdown (*.md)\0*.md\0\0".encode_utf16().collect();
@@ -426,7 +426,7 @@ pub(super) fn save_markdown(markdown: &str, owner: usize) -> Result<bool, String
     }
     use std::io::Write as _;
     let temporary =
-        target.with_file_name(crate::security::random_prefixed_id(".localbridge-context-"));
+        target.with_file_name(crate::security::random_prefixed_id(".geminibridge-context-"));
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)

@@ -204,9 +204,9 @@ def write_png_ico(dest: Path, frames):
 
 def ensure_icons(icons_dir: Path = ICONS_DIR, force: bool = True):
     icons_dir.mkdir(parents=True, exist_ok=True)
-    png_path = icons_dir / "gemini-web-bridge.png"
-    ico_path = icons_dir / "gemini-web-bridge.ico"
-    tray_path = icons_dir / "gemini-web-bridge-tray.ico"
+    png_path = icons_dir / "webridge.png"
+    ico_path = icons_dir / "webridge.ico"
+    tray_path = icons_dir / "webridge-tray.ico"
     if not force and png_path.exists() and ico_path.exists() and tray_path.exists():
         return
 

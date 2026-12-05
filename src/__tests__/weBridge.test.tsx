@@ -2,7 +2,7 @@ import { WorkspaceContext } from "../components/WorkspaceContext";
 import { WebBridgeDiagnosticsModal } from "../components/WebBridgeDiagnosticsModal";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { GeminiWeb, isToolCallLog, type WebBridgeStatus } from "../components/GeminiWeb";
+import { WeBridge, isToolCallLog, type WebBridgeStatus } from "../components/WeBridge";
 import { collapseDiffContext, computeLineDiff } from "../components/webBridgeDiff";
 import { parseActivityLog } from "../components/webBridgeTypes";
 
@@ -58,9 +58,9 @@ it("renders the three context scopes, both output forms and the workspace summar
   }
 });
 
-describe("GeminiWeb component", () => {
+describe("WeBridge component", () => {
   it("keeps setup on the Web page in the settings and project dialogs", () => {
-    const html = renderToStaticMarkup(<GeminiWeb />);
+    const html = renderToStaticMarkup(<WeBridge />);
     expect(html).toContain("Gemini Web");
     expect(html).toContain("AI Studio");
     expect(html).toContain("启动 Web 桥接");
@@ -68,15 +68,15 @@ describe("GeminiWeb component", () => {
     expect(html).not.toContain("节点名称");
     expect(html).not.toContain("自动记忆工作目录");
 
-    const settings = renderToStaticMarkup(<GeminiWeb initialModal="settings" />);
+    const settings = renderToStaticMarkup(<WeBridge initialModal="settings" />);
     expect(settings).toContain("内置 Tailscale（推荐）");
-    expect(settings).toContain("gemini-bridge");
+    expect(settings).toContain("webridge");
     expect(settings).toContain("预设命令白名单");
     expect(settings).toContain("PowerShell 命令工具");
     expect(settings).toContain("允许直接执行命令（免审批）");
     expect(settings).not.toContain("AI Studio 本机回环设置");
 
-    const projects = renderToStaticMarkup(<GeminiWeb initialModal="projects" />);
+    const projects = renderToStaticMarkup(<WeBridge initialModal="projects" />);
     expect(projects).toContain("切换 Web 工作目录");
     expect(projects).toContain("选择其他文件夹");
     expect(projects).toContain("自动记忆工作目录");
@@ -165,7 +165,7 @@ describe("GeminiWeb component", () => {
       ],
     };
 
-    const html = renderToStaticMarkup(<GeminiWeb initialStatus={runningStatus} />);
+    const html = renderToStaticMarkup(<WeBridge initialStatus={runningStatus} />);
     expect(html).toContain("Web 桥接已就绪");
     expect(html).toContain("复制 MCP 地址");
     expect(html).toContain("停止");
@@ -199,7 +199,7 @@ describe("GeminiWeb component", () => {
         cancellation_requested: false, stdout_bytes: 2048, stderr_bytes: 0 }],
     };
     dual.localPresetTasks = [{ ...dual.presetTasks![0], task_id: "studio-task", preset: "studio-preset" }];
-    const dualWeb = renderToStaticMarkup(<GeminiWeb initialStatus={dual} />);
+    const dualWeb = renderToStaticMarkup(<WeBridge initialStatus={dual} />);
     expect(dualWeb).toContain('aria-label="Web 工作目录"');
     expect(dualWeb).toContain("D:\\work\\demo");
     expect(dualWeb).toContain("web-preset");
@@ -213,7 +213,7 @@ describe("GeminiWeb component", () => {
       expect(dualWeb).not.toContain(localText);
     }
 
-    const dualStudio = renderToStaticMarkup(<GeminiWeb initialStatus={dual} initialPage="aistudio" />);
+    const dualStudio = renderToStaticMarkup(<WeBridge initialStatus={dual} initialPage="aistudio" />);
     expect(dualStudio).toContain('aria-label="AI Studio 工作目录"');
     expect(dualStudio).toContain("AI Studio 本机直连已就绪");
     expect(dualStudio).toContain("D:\\work\\studio");
@@ -238,26 +238,26 @@ describe("GeminiWeb component", () => {
     }
 
     const studioProjects = renderToStaticMarkup(
-      <GeminiWeb initialStatus={dual} initialPage="aistudio" initialModal="projects" />,
+      <WeBridge initialStatus={dual} initialPage="aistudio" initialModal="projects" />,
     );
     expect(studioProjects).toContain("切换 AI Studio 工作目录");
     expect(studioProjects).toContain("移除记忆目录 D:\\work\\demo");
     expect(studioProjects).toMatch(/D:\\work\\studio<\/span>.*?aria-current="true"/);
 
     const studioSettings = renderToStaticMarkup(
-      <GeminiWeb initialStatus={dual} initialPage="aistudio" initialModal="settings" />,
+      <WeBridge initialStatus={dual} initialPage="aistudio" initialModal="settings" />,
     );
     expect(studioSettings).toContain("AI Studio 本机直连权限模式");
     expect(studioSettings).toContain("启动软件时自动开启 AI Studio 本机直连");
     expect(studioSettings).toMatch(/aria-checked="true"[^>]*>全审批/);
 
-    const diagnostics = renderToStaticMarkup(<GeminiWeb initialStatus={dual} initialModal="diagnostics" />);
+    const diagnostics = renderToStaticMarkup(<WeBridge initialStatus={dual} initialModal="diagnostics" />);
     expect(diagnostics).toContain("[Web] MCP 工具调用: read_files");
     expect(diagnostics).toContain("[AI Studio] MCP 工具调用: studio_command");
     expect(diagnostics).toContain('aria-label="日志通道"');
     expect(diagnostics.indexOf("[AI Studio] MCP")).toBeLessThan(diagnostics.indexOf("[Web] MCP"));
 
-    const reconnecting = renderToStaticMarkup(<GeminiWeb initialStatus={{
+    const reconnecting = renderToStaticMarkup(<WeBridge initialStatus={{
       ...runningStatus,
       mcpUrl: null,
       tunnel: { ...runningStatus.tunnel, state: "reconnecting", detail: "等待本机回环监听恢复" },
@@ -266,7 +266,7 @@ describe("GeminiWeb component", () => {
     expect(reconnecting).toContain("等待本机回环监听恢复");
     expect(reconnecting).not.toContain("复制 MCP 地址");
 
-    const projects = renderToStaticMarkup(<GeminiWeb initialStatus={runningStatus} initialModal="projects" />);
+    const projects = renderToStaticMarkup(<WeBridge initialStatus={runningStatus} initialModal="projects" />);
     expect(projects).toContain("移除记忆目录 D:\\work\\other-project");
     expect(projects).toContain('aria-current="true"');
   });
@@ -297,7 +297,7 @@ describe("GeminiWeb component", () => {
     };
 
     const localHtml = renderToStaticMarkup(
-      <GeminiWeb initialStatus={localStatus} initialPage="aistudio" />,
+      <WeBridge initialStatus={localStatus} initialPage="aistudio" />,
     );
     expect(localHtml).toContain("AI Studio 本机直连已就绪");
     expect(localHtml).toContain("打包项目上下文");
@@ -311,7 +311,7 @@ describe("GeminiWeb component", () => {
     expect(localHtml).toContain("实时流水");
 
     const contextModal = renderToStaticMarkup(
-      <GeminiWeb initialStatus={localStatus} initialPage="aistudio" initialModal="context" />,
+      <WeBridge initialStatus={localStatus} initialPage="aistudio" initialModal="context" />,
     );
     expect(contextModal).toContain("打包项目上下文");
     expect(contextModal).toContain("整个工作目录");
@@ -323,23 +323,23 @@ describe("GeminiWeb component", () => {
     expect(contextModal).toContain("复制工作区速览");
 
     const emptyContextModal = renderToStaticMarkup(
-      <GeminiWeb initialPage="aistudio" initialModal="context" />,
+      <WeBridge initialPage="aistudio" initialModal="context" />,
     );
     expect(emptyContextModal).toContain("请先选择工作目录后再打包上下文");
     expect(emptyContextModal).toContain("选择工作目录");
 
     const localSettings = renderToStaticMarkup(
-      <GeminiWeb initialStatus={localStatus} initialPage="aistudio" initialModal="settings" />,
+      <WeBridge initialStatus={localStatus} initialPage="aistudio" initialModal="settings" />,
     );
     expect(localSettings).toContain("AI Studio 本机直连");
     expect(localSettings).not.toContain("OAuth 凭据");
     expect(localSettings).not.toContain("Tailscale 引擎");
-    const alternatePage = renderToStaticMarkup(<GeminiWeb initialStatus={localStatus} initialPage="web" />);
+    const alternatePage = renderToStaticMarkup(<WeBridge initialStatus={localStatus} initialPage="web" />);
     expect(alternatePage).toContain("D:\\work\\demo");
     expect(alternatePage).toContain("启动 Web 桥接");
     expect(alternatePage).not.toContain("打包范围");
 
-    const loginHtml = renderToStaticMarkup(<GeminiWeb initialStatus={{
+    const loginHtml = renderToStaticMarkup(<WeBridge initialStatus={{
       ...localStatus,
       mcpUrl: null,
       tunnel: {
@@ -354,7 +354,7 @@ describe("GeminiWeb component", () => {
     expect(loginHtml).not.toContain("https://login.tailscale.com/a/fixture");
 
     const errorHtml = renderToStaticMarkup(
-      <GeminiWeb
+      <WeBridge
 
         initialStatus={{
           ...localStatus,
@@ -420,17 +420,17 @@ describe("GeminiWeb component", () => {
     };
 
     const presetsHtml = renderToStaticMarkup(
-      <GeminiWeb initialStatus={baseStatus} initialModal="settings" />,
+      <WeBridge initialStatus={baseStatus} initialModal="settings" />,
     );
     expect(presetsHtml).toContain("cargo-test");
 
     const oauthHtml = renderToStaticMarkup(
-      <GeminiWeb initialStatus={baseStatus} initialModal="settings" />,
+      <WeBridge initialStatus={baseStatus} initialModal="settings" />,
     );
     expect(oauthHtml).toContain("Gemini Approved");
 
     const logsHtml = renderToStaticMarkup(
-      <GeminiWeb initialStatus={baseStatus} initialModal="diagnostics" />,
+      <WeBridge initialStatus={baseStatus} initialModal="diagnostics" />,
     );
     expect(logsHtml).toContain("Tailscale Funnel 就绪");
     expect(logsHtml).toContain("仅看工具调用");
@@ -439,7 +439,7 @@ describe("GeminiWeb component", () => {
 
   it("renders floating normal and error toasts instead of inline wb-status-msg", () => {
     const okHtml = renderToStaticMarkup(
-      <GeminiWeb
+      <WeBridge
 
         initialToast={{ text: "已切换为直接读写", isError: false }}
       />,
@@ -451,7 +451,7 @@ describe("GeminiWeb component", () => {
     expect(okHtml).toContain("关闭提示");
 
     const errHtml = renderToStaticMarkup(
-      <GeminiWeb
+      <WeBridge
 
         initialToast={{ text: "端口占用", isError: true }}
       />,
@@ -519,7 +519,7 @@ it("renders shell approval cards expanded without batch-approve", () => {
     logs: [],
   };
 
-  const html = renderToStaticMarkup(<GeminiWeb initialStatus={shellPendingStatus} />);
+  const html = renderToStaticMarkup(<WeBridge initialStatus={shellPendingStatus} />);
   expect(html).toContain("执行命令");
   expect(html).toContain("cargo test --lib");
   expect(html).toContain("批准执行");

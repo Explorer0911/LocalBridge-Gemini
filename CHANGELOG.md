@@ -1,6 +1,6 @@
 # Changelog
 
-记录 Gemini Web Bridge 的用户可见变更；保留上游 LocalBridge 历史记录以追溯项目来源。
+记录 Gemini Web Bridge 的用户可见变更；保留上游 WeBridge 历史记录以追溯项目来源。
 
 ## [Unreleased] - 2026-12-04
 
@@ -12,7 +12,7 @@
 - 移除早期 Antigravity 配对连接器，聚焦 Gemini Web 与 AI Studio。
 - 新增统一一键 EXE 构建，合并 Rust Release 编译，验证打包资源并保留旧产物直到成功替换。
 
-## 上游 LocalBridge 历史
+## 上游 WeBridge 历史
 
 ## [0.1.5] - 2026-09-03
 
@@ -63,7 +63,7 @@
 
 ### Security
 - Hardened Elevated filesystem authorization against hard-link, junction/reparse, final-object identity, race, and control-plane alias bypasses.
-- Tightened Elevated process/Shell authorization so unreviewable administrator execution cannot bypass LocalBridge control-plane protections.
+- Tightened Elevated process/Shell authorization so unreviewable administrator execution cannot bypass WeBridge control-plane protections.
 - Runtime API Key remains in Windows Credential Manager and is removed by the uninstaller.
 - Release provenance is now bound to a fresh installer build instead of allowing an older installer to be relabeled as the current source revision.
 

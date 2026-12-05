@@ -152,7 +152,7 @@ mod tests {
 
     fn ready() -> ToolboxResolver {
         ToolboxResolver {
-            bin_dir: PathBuf::from(r"C:\LocalBridge\runtime\toolbox\bin"),
+            bin_dir: PathBuf::from(r"C:\GeminiBridge\runtime\toolbox\bin"),
             system32_dir: Some(PathBuf::from(r"C:\Windows\System32")),
             aria2c: Availability::Ready,
             seven_zip: Availability::Ready,
@@ -165,7 +165,7 @@ mod tests {
     fn child_path_exposes_trusted_tools_without_rewriting_shell_text() {
         let resolver = ready();
         let path = resolver.child_path();
-        assert!(path.starts_with(r"C:\LocalBridge\runtime\toolbox\bin;C:\Windows\System32"));
+        assert!(path.starts_with(r"C:\GeminiBridge\runtime\toolbox\bin;C:\Windows\System32"));
         let discovery = resolver.discovery();
         for tool in ["aria2c", "7z", "jq", "curl"] {
             assert_eq!(discovery[tool]["status"], "ready");

@@ -480,7 +480,7 @@ fn production_runtime_config_keeps_workspace_identity_after_same_path_replacemen
         .expect("clock after epoch")
         .as_nanos();
     let workspace = std::env::temp_dir().join(format!(
-        "localbridge-runtime-identity-{}-{nonce}",
+        "geminibridge-runtime-identity-{}-{nonce}",
         std::process::id()
     ));
     let displaced = workspace.with_extension("original");

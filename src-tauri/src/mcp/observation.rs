@@ -109,7 +109,7 @@ pub(crate) fn render_workspace_context(
                 ]),
             );
     }
-    Ok(stable_success(data, "LocalBridge workspace context ready"))
+    Ok(stable_success(data, "GeminiBridge workspace context ready"))
 }
 
 fn invalid_argument() -> FacadeError {

@@ -1,6 +1,6 @@
 import { Component, type ReactNode, useEffect } from "react";
 import { bridge } from "./bridge";
-import { GeminiWeb } from "./components/GeminiWeb";
+import { GeminiWeb } from "./components/WeBridge";
 import { WindowChrome } from "./components/WindowChrome";
 import "./styles.css";
 

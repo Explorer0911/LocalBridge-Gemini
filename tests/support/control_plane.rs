@@ -1,15 +1,15 @@
 use std::path::Path;
 
-use localbridge_lib::control_plane::convergence::{
+use webridge_lib::control_plane::convergence::{
     ConvergenceSnapshot, DesiredStateOwner, EffectiveConnection, EffectiveWorkspaceAuthority,
     ObservedState,
 };
-use localbridge_lib::control_plane::snapshot::{
+use webridge_lib::control_plane::snapshot::{
     AuthorityProjection, ConnectionProjection, ControlPlaneSnapshotOwner,
     ControlPlaneSnapshotReader, EffectiveAvailability, ProjectionSection, RuntimeProjection,
     SnapshotDraft, WorkspaceProjection,
 };
-use localbridge_lib::state::{PrivilegeState, RuntimeState};
+use webridge_lib::state::{PrivilegeState, RuntimeState};
 
 pub fn ready_control_plane(
     desired: &DesiredStateOwner,

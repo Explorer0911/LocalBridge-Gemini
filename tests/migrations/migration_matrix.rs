@@ -1,4 +1,4 @@
-use localbridge_lib::settings::{CURRENT_SETTINGS_SCHEMA_VERSION, MigrationError, SettingsStore};
+use webridge_lib::settings::{CURRENT_SETTINGS_SCHEMA_VERSION, MigrationError, SettingsStore};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -7,7 +7,7 @@ static SEQ: AtomicU64 = AtomicU64::new(1);
 
 fn temp_file(name: &str, contents: &str) -> (PathBuf, PathBuf) {
     let dir = std::env::temp_dir().join(format!(
-        "localbridge-lb003-migration-{}-{}",
+        "webridge-lb003-migration-{}-{}",
         std::process::id(),
         SEQ.fetch_add(1, Ordering::Relaxed)
     ));
@@ -78,7 +78,7 @@ fn future_schema_fails_safely_and_preserves_original_bytes() {
     let error = SettingsStore::new(&path).load().unwrap_err();
     assert!(matches!(
         error,
-        localbridge_lib::settings::SettingsStoreError::Migration(
+        webridge_lib::settings::SettingsStoreError::Migration(
             MigrationError::ConfigurationVersionUnsupported { found: 99, .. }
         )
     ));

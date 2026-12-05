@@ -12,11 +12,11 @@ use crate::app::DesktopLifecycle;
 use crate::PRODUCT_NAME;
 
 pub const MAIN_WINDOW_LABEL: &str = "main";
-const TRAY_ID: &str = "localbridge-tray";
+const TRAY_ID: &str = "geminibridge-tray";
 const MENU_OPEN_ID: &str = "open";
 const MENU_EXIT_ID: &str = "exit";
 const TRAY_LOGICAL_ICON_SIZE: f64 = 16.0;
-const FROZEN_TRAY_ICON_ICO: &[u8] = include_bytes!("../../../assets/icons/gemini-web-bridge-tray.ico");
+const FROZEN_TRAY_ICON_ICO: &[u8] = include_bytes!("../../../assets/icons/webridge-tray.ico");
 const PNG_SIGNATURE: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
 
 #[derive(Debug)]
@@ -30,7 +30,7 @@ impl fmt::Display for TraySetupError {
         match self {
             Self::Tauri(error) => write!(f, "tray setup failed: {error}"),
             Self::InvalidFrozenIcon(reason) => {
-                write!(f, "invalid frozen LocalBridge tray icon: {reason}")
+                write!(f, "invalid frozen GeminiBridge tray icon: {reason}")
             }
         }
     }

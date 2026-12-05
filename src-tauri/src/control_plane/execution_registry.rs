@@ -944,7 +944,7 @@ mod tests {
 
     fn temp_path(label: &str) -> PathBuf {
         env::temp_dir().join(format!(
-            "localbridge-execution-registry-{label}-{}-{}.json",
+            "geminibridge-execution-registry-{label}-{}-{}.json",
             std::process::id(),
             TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed)
         ))

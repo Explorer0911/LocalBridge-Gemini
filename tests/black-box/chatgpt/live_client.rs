@@ -7,15 +7,15 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use localbridge_lib::control_plane::convergence::{
+use webridge_lib::control_plane::convergence::{
     DesiredState, DesiredStateOwner, DesiredWorkspace, ServiceIntent,
 };
-use localbridge_lib::execution::CapabilityPolicy;
-use localbridge_lib::mcp::{
+use webridge_lib::execution::CapabilityPolicy;
+use webridge_lib::mcp::{
     CodingToolsPermissionMode, CodingToolsRuntime, CodingToolsRuntimeConfig, InternalBearer,
     PolicyEnforcementRuntime,
 };
-use localbridge_lib::state::PermissionMode;
+use webridge_lib::state::PermissionMode;
 use serde_json::Value;
 
 #[path = "../../support/control_plane.rs"]
@@ -36,7 +36,7 @@ struct LiveRuntime {
 impl LiveRuntime {
     fn start(repo: &Path) -> Self {
         let workspace = std::env::temp_dir().join(format!(
-            "localbridge-chatgpt-client-{}-{}",
+            "webridge-chatgpt-client-{}-{}",
             std::process::id(),
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -64,7 +64,7 @@ impl LiveRuntime {
         for args in [
             &["init"][..],
             &["config", "user.email", "black-box@example.invalid"][..],
-            &["config", "user.name", "LocalBridge Black Box"][..],
+            &["config", "user.name", "WeBridge Black Box"][..],
             &["config", "core.autocrlf", "false"][..],
             &["add", "-A"][..],
             &["commit", "-m", "black-box fixture"][..],
@@ -78,7 +78,7 @@ impl LiveRuntime {
                 free_port(),
                 CodingToolsPermissionMode::Trusted,
             ),
-            InternalBearer::new("LOCALBRIDGE_CHATGPT_CLIENT_TEST_BEARER")
+            InternalBearer::new("GEMINIBRIDGE_CHATGPT_CLIENT_TEST_BEARER")
                 .expect("valid test bearer"),
             Duration::from_secs(10),
         )
@@ -97,7 +97,7 @@ impl LiveRuntime {
             control_plane_support::ready_control_plane(
                 &desired,
                 &workspace,
-                localbridge_lib::state::PrivilegeState::Disabled,
+                webridge_lib::state::PrivilegeState::Disabled,
             ),
             None,
             None,
@@ -243,7 +243,7 @@ fn revision46_reported_failures_are_rechecked_through_the_external_client() {
         .arg(scenario)
         .args(["--url", &runtime.endpoint(), "--workspace"])
         .arg(runtime.workspace())
-        .env("LOCALBRIDGE_TEST_MCP_HEADERS", runtime.client_headers())
+        .env("GEMINIBRIDGE_TEST_MCP_HEADERS", runtime.client_headers())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -323,7 +323,7 @@ fn stopping_public_runtime_cancels_queued_work_before_side_effects() {
     let mut client = Command::new("node")
         .arg(repo.join("tests/black-box/chatgpt/shutdown_queue.mjs"))
         .arg(runtime.endpoint())
-        .env("LOCALBRIDGE_TEST_MCP_HEADERS", runtime.client_headers())
+        .env("GEMINIBRIDGE_TEST_MCP_HEADERS", runtime.client_headers())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

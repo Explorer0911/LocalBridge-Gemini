@@ -646,7 +646,7 @@ impl PolicyEnforcementRuntime {
         let thread_policy = Arc::clone(&public_policy);
         let thread_authenticator = authenticator.clone();
         let thread = thread::Builder::new()
-            .name("localbridge-mcp-policy".into())
+            .name("geminibridge-mcp-policy".into())
             .spawn(move || {
                 serve(
                     listener,
@@ -983,7 +983,7 @@ fn serve(listener: TcpListener, context: ServeContext) -> AgentFacade<CodingTool
                 let worker_cancellation = cancellation.clone();
                 let mut spawn_failure_stream = stream.try_clone().ok();
                 match thread::Builder::new()
-                    .name("localbridge-mcp-policy-request".into())
+                    .name("geminibridge-mcp-policy-request".into())
                     .spawn(move || {
                         let context = ConnectionContext {
                             authenticator: &worker_authenticator,
@@ -1004,7 +1004,7 @@ fn serve(listener: TcpListener, context: ServeContext) -> AgentFacade<CodingTool
                         };
                         if handle_connection(stream, context).is_err() {
                             eprintln!(
-                                "[localbridge-mcp] connection closed before response completed"
+                                "[geminibridge-mcp] connection closed before response completed"
                             );
                         }
                     }) {
@@ -1320,7 +1320,7 @@ fn handle_connection(mut stream: TcpStream, context: ConnectionContext<'_>) -> R
             json!({
                 "protocolVersion": protocol,
                 "capabilities": {"tools": {"listChanged": true}},
-                "serverInfo": {"name": "localbridge-mcp-guard", "version": format!("{}+api{}", env!("CARGO_PKG_VERSION"), AGENT_API_REVISION)}
+                "serverInfo": {"name": "geminibridge-mcp-guard", "version": format!("{}+api{}", env!("CARGO_PKG_VERSION"), AGENT_API_REVISION)}
             }),
             Some(session.as_str()),
         );
@@ -3087,7 +3087,7 @@ fn stable_tool_catalog_signature() -> String {
         "api_revision": AGENT_API_REVISION,
         "catalog": stable_tool_catalog()
     }))
-    .expect("LocalBridge public tool catalog signature is serializable")
+    .expect("GeminiBridge public tool catalog signature is serializable")
 }
 
 fn elevation_required_result() -> Value {
@@ -3275,7 +3275,7 @@ fn append_elevated_exec_tool(result: &mut Value) {
     }
     tools.push(json!({
         "name": "elevated_exec",
-        "description": "Run a reviewed administrator operation through the active LocalBridge privileged broker.",
+        "description": "Run a reviewed administrator operation through the active GeminiBridge privileged broker.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -3793,7 +3793,7 @@ fn administrator_filesystem_spec(
         if !FilesystemPathPolicy::allows(candidate) {
             return Err(FacadeError::new(
                 FacadeErrorCode::PolicyDenied,
-                "LocalBridge 控制面路径禁止通过文件系统工具修改",
+                "GeminiBridge 控制面路径禁止通过文件系统工具修改",
                 false,
             ));
         }
@@ -4490,7 +4490,7 @@ fn spawn_runtime_cancellation_relay(
     cancellation: McpCancellationClient,
 ) -> Result<(), ()> {
     thread::Builder::new()
-        .name("localbridge-runtime-cancellation-relay".into())
+        .name("geminibridge-runtime-cancellation-relay".into())
         .spawn(move || {
             for delay_ms in [25, 50, 100, 200, 400, 800, 800, 800] {
                 thread::sleep(Duration::from_millis(delay_ms));
@@ -6563,8 +6563,8 @@ mod tests {
             .expect("git is available for nested-project schema30 fixture");
         assert!(git_init.success());
         for arguments in [
-            &["config", "user.email", "localbridge-test@example.invalid"][..],
-            &["config", "user.name", "LocalBridge Test"][..],
+            &["config", "user.email", "geminibridge-test@example.invalid"][..],
+            &["config", "user.name", "GeminiBridge Test"][..],
         ] {
             assert!(
                 std::process::Command::new("git")
@@ -6622,7 +6622,7 @@ mod tests {
             initialized.body["result"]["serverInfo"]["version"]
                 .as_str()
                 .is_some_and(|value| value.ends_with(&format!("+api{AGENT_API_REVISION}"))),
-            "serverInfo version must track the current LocalBridge API revision and invalidate stale downstream metadata: {:#?}",
+            "serverInfo version must track the current GeminiBridge API revision and invalidate stale downstream metadata: {:#?}",
             initialized.body
         );
         let session = initialized.session.expect("schema28 downstream session");
@@ -6670,7 +6670,7 @@ mod tests {
         assert_eq!(
             provenance.body["result"]["structuredContent"]["data"]["facade_revision"],
             AGENT_API_REVISION,
-            "fresh serving instance did not identify the current LocalBridge facade revision: {:#?}",
+            "fresh serving instance did not identify the current GeminiBridge facade revision: {:#?}",
             provenance.body
         );
         let first_turn = &provenance.body["result"]["structuredContent"]["data"];
@@ -7537,7 +7537,7 @@ mod tests {
         fs::write(workspace.join("absolute.txt"), b"ABSOLUTE_PATH_OK\n").unwrap();
         fs::write(outside.join("outside.txt"), b"OUTSIDE\n").unwrap();
         fs::copy(
-            root.join("assets/icons/localbridge.png"),
+            root.join("assets/icons/webridge.png"),
             workspace.join("absolute.png"),
         )
         .unwrap();
@@ -8205,7 +8205,7 @@ mod tests {
         for entry in fs::read_dir(&workspace).unwrap().flatten() {
             let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
             assert_ne!(name, "nul");
-            assert_ne!(name, "nul.localbridge");
+            assert_ne!(name, "nul.geminibridge");
         }
 
         let oem = public_tool_call(
@@ -9741,8 +9741,8 @@ mod tests {
         fs::write(workspace.join("whoami.exe"), b"untrusted same-name binary").unwrap();
         for (index, arguments) in [
             json!({"program":"C:/Windows/System32/cmd.exe","args":["/c","whoami"],"workdir":null,"timeout_ms":1000,"max_output_bytes":4096}),
-            json!({"program":"C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe","args":["-Command",format!("Set-Content C:/ProgramData/LocalBridge/settings.json {secret}")],"workdir":null,"timeout_ms":1000,"max_output_bytes":4096}),
-            json!({"program":"C:/Windows/System32/reg.exe","args":["add","HKLM\\Software\\LocalBridge"],"workdir":null,"timeout_ms":1000,"max_output_bytes":4096}),
+            json!({"program":"C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe","args":["-Command",format!("Set-Content C:/ProgramData/GeminiBridge/settings.json {secret}")],"workdir":null,"timeout_ms":1000,"max_output_bytes":4096}),
+            json!({"program":"C:/Windows/System32/reg.exe","args":["add","HKLM\\Software\\GeminiBridge"],"workdir":null,"timeout_ms":1000,"max_output_bytes":4096}),
             json!({"program":workspace.join("whoami.exe").to_string_lossy(),"args":["/user"],"workdir":null,"timeout_ms":1000,"max_output_bytes":4096}),
         ].into_iter().enumerate() {
             let denied = post(
@@ -10244,7 +10244,7 @@ mod tests {
             &elevated_session,
             4306,
             "filesystem",
-            json!({"action":"delete","path":"C:\\ProgramData\\LocalBridge\\settings.json"}),
+            json!({"action":"delete","path":"C:\\ProgramData\\GeminiBridge\\settings.json"}),
         );
         assert_tool_error(&control_plane, "PolicyDenied");
         assert_eq!(fake.structured_filesystem_count(), 4);
@@ -10449,7 +10449,7 @@ mod tests {
             &json!({
                 "jsonrpc":"2.0","id":506,"method":"tools/call",
                 "params":{"name":"elevated_exec","arguments":{
-                    "operation":"filesystem","action":"delete","path":"C:\\ProgramData\\LocalBridge",
+                    "operation":"filesystem","action":"delete","path":"C:\\ProgramData\\GeminiBridge",
                     "destination":null,"content_base64":null,"recursive":true
                 }}
             }),

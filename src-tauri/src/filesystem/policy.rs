@@ -16,10 +16,10 @@ impl FilesystemPathPolicy {
                 return false;
             };
             let component = component.to_string_lossy();
-            component.eq_ignore_ascii_case("localbridge")
-                || component.eq_ignore_ascii_case("com.localbridge.desktop")
-                || component.eq_ignore_ascii_case("com.localbridge.gemini.desktop")
-                || component.eq_ignore_ascii_case("LocalBridge Gemini")
+            component.eq_ignore_ascii_case("geminibridge")
+                || component.eq_ignore_ascii_case("com.geminibridge.desktop")
+                || component.eq_ignore_ascii_case("com.geminibridge.gemini.desktop")
+                || component.eq_ignore_ascii_case("GeminiBridge Gemini")
                 || component.eq_ignore_ascii_case("Gemini Web Bridge")
                 || component.eq_ignore_ascii_case("com.geminiwebbridge.desktop")
                 || component.eq_ignore_ascii_case("runtime-policy.toml")
@@ -45,11 +45,11 @@ mod tests {
     #[test]
     fn authorization_is_path_component_based_not_shell_text_classification() {
         assert_eq!(
-            FilesystemPathPolicy::evaluate(r"C:\ProgramData\LocalBridge\settings.json"),
+            FilesystemPathPolicy::evaluate(r"C:\ProgramData\GeminiBridge\settings.json"),
             FilesystemPathDecision::ProtectedControlPlane
         );
         assert_eq!(
-            FilesystemPathPolicy::evaluate(r"C:\work\echo LocalBridge.txt"),
+            FilesystemPathPolicy::evaluate(r"C:\work\echo GeminiBridge.txt"),
             FilesystemPathDecision::Allowed
         );
         assert_eq!(

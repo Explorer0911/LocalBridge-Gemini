@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "localbridge://schema/settings/v4",
-  "title": "LocalBridge App Data v4",
+  "$id": "geminibridge://schema/settings/v4",
+  "title": "GeminiBridge App Data v4",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema_version", "settings", "workspace"],

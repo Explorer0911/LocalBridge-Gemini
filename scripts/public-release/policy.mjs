@@ -42,7 +42,7 @@ const PUBLIC_EXACT = new Set([
   "tsconfig.app.json",
   "tsconfig.node.json",
   "vite.config.ts",
-  "start-localbridge.cmd",
+  "start-geminibridge.cmd",
   "runtime-manifest.toml",
   "runtime-policy.toml",
   "scripts/prepare-toolbox.mjs",

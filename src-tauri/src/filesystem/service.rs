@@ -266,7 +266,7 @@ impl FilesystemService {
     #[cfg(windows)]
     fn reject_broker_control_plane_final_path(&self, path: &Path) -> Result<(), FilesystemError> {
         if self.authority.scope() == PathAuthorityScope::BrokerAdministrator
-            && final_path_targets_localbridge_control_plane(path)
+            && final_path_targets_geminibridge_control_plane(path)
         {
             return Err(FilesystemError::OutsideAuthority);
         }
@@ -2451,7 +2451,7 @@ fn windows_path_eq(left: &Path, right: &Path) -> bool {
 }
 
 #[cfg(windows)]
-fn final_path_targets_localbridge_control_plane(path: &Path) -> bool {
+fn final_path_targets_geminibridge_control_plane(path: &Path) -> bool {
     let protected_leaf = path
         .file_name()
         .and_then(|value| value.to_str())
@@ -2476,7 +2476,7 @@ fn final_path_targets_localbridge_control_plane(path: &Path) -> bool {
         let Some(root) = std::env::var_os(variable) else {
             continue;
         };
-        for product in ["LocalBridge", "LocalBridge Gemini", "Gemini Web Bridge"] {
+        for product in ["GeminiBridge", "GeminiBridge Gemini", "Gemini Web Bridge"] {
             let dir = PathBuf::from(&root).join(product);
             let dir = dir.canonicalize().unwrap_or(dir);
             if windows_path_is_within(path, &dir) {
@@ -2486,8 +2486,8 @@ fn final_path_targets_localbridge_control_plane(path: &Path) -> bool {
     }
     path.components().any(|component| {
         let name = component.as_os_str().to_string_lossy();
-        name.eq_ignore_ascii_case("com.localbridge.desktop")
-            || name.eq_ignore_ascii_case("com.localbridge.gemini.desktop")
+        name.eq_ignore_ascii_case("com.geminibridge.desktop")
+            || name.eq_ignore_ascii_case("com.geminibridge.gemini.desktop")
             || name.eq_ignore_ascii_case("com.geminiwebbridge.desktop")
     })
 }
@@ -2536,7 +2536,7 @@ fn sibling_temp_path(parent: &Path, target: &Path) -> Result<PathBuf, Filesystem
         .unwrap_or_default()
         .as_nanos();
     Ok(parent.join(format!(
-        ".{name}.localbridge-{}-{generation:x}-{nonce:x}.tmp",
+        ".{name}.geminibridge-{}-{generation:x}-{nonce:x}.tmp",
         std::process::id()
     )))
 }
@@ -2936,7 +2936,7 @@ mod tests {
             .unwrap_or_default()
             .as_nanos();
         let root = std::env::temp_dir().join(format!(
-            "localbridge-filesystem-{label}-{}-{nonce}",
+            "geminibridge-filesystem-{label}-{}-{nonce}",
             std::process::id()
         ));
         fs::create_dir_all(&root).unwrap();
@@ -2982,7 +2982,7 @@ mod tests {
                 .unwrap()
                 .file_name()
                 .to_string_lossy()
-                .contains(".localbridge-")
+                .contains(".geminibridge-")
         }));
         fs::remove_dir_all(root).unwrap();
     }
@@ -3103,7 +3103,7 @@ mod tests {
         let root = workspace("non-recursive-list");
         fs::create_dir(root.join(".coding-tools")).unwrap();
         fs::write(root.join(".coding-tools/private.txt"), b"hidden by depth").unwrap();
-        fs::create_dir(root.join("LocalBridge")).unwrap();
+        fs::create_dir(root.join("GeminiBridge")).unwrap();
         for index in 0..13 {
             fs::write(root.join(format!("entry-{index:02}.txt")), b"x").unwrap();
         }
@@ -3118,14 +3118,14 @@ mod tests {
             .search(
                 ".",
                 &FilesystemSearchOptions {
-                    pattern: "LocalBridge".into(),
+                    pattern: "GeminiBridge".into(),
                     max_entries: 20,
                     ..Default::default()
                 },
             )
             .unwrap();
         assert_eq!(found.entries.len(), 1);
-        assert_eq!(found.entries[0].path, "LocalBridge");
+        assert_eq!(found.entries[0].path, "GeminiBridge");
         assert_eq!(found.scanned_entries, 15);
         assert!(!found.truncated);
 
@@ -3133,7 +3133,7 @@ mod tests {
             .search(
                 ".",
                 &FilesystemSearchOptions {
-                    pattern: "LocalBridge".into(),
+                    pattern: "GeminiBridge".into(),
                     recursive: true,
                     max_depth: 1,
                     max_entries: 20,
@@ -3142,7 +3142,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(recursive.entries.len(), 1);
-        assert_eq!(recursive.entries[0].path, "LocalBridge");
+        assert_eq!(recursive.entries[0].path, "GeminiBridge");
         assert!(
             recursive.truncated,
             "deeper content is truncated without discarding root siblings"

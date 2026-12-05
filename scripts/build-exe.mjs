@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 
 const root = resolve(import.meta.dirname, "..");
-const output = resolve(root, "../Portable/GeminiWebBridge.exe");
+const output = resolve(root, "../Portable/WeBridge.exe");
 const target = resolve(root, "src-tauri/target");
 const portablePackager = resolve(root, "scripts/portable/build.py");
 const prepareResources = resolve(root, "scripts/prepare-lb018-resources.mjs");
@@ -46,11 +46,11 @@ try {
     run("Unified Rust Release", "cargo", [
       "build", "--manifest-path", "src-tauri/Cargo.toml", "--target-dir", target,
       "--locked", "--release", "--features", "tauri/custom-protocol",
-      "--bin", "localbridge", "--bin", "localbridge-privileged-broker",
+      "--bin", "webridge", "--bin", "webridge-privileged-broker",
     ]);
-    const broker = resolve(target, "release/localbridge-privileged-broker.exe");
-    const stagedBroker = resolve(target, "release-stage/localbridge-privileged-broker.exe");
-    requireFile(resolve(target, "release/localbridge.exe"));
+    const broker = resolve(target, "release/webridge-privileged-broker.exe");
+    const stagedBroker = resolve(target, "release-stage/webridge-privileged-broker.exe");
+    requireFile(resolve(target, "release/webridge.exe"));
     requireFile(broker);
     if (!existsSync(stagedBroker) || !readFileSync(broker).equals(readFileSync(stagedBroker)))
       copyFileSync(broker, stagedBroker);

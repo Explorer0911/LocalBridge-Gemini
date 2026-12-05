@@ -339,7 +339,7 @@ where
     }
 
     /// Resolve a trusted shell for the privileged Broker without launching candidates under the
-    /// ordinary LocalBridge token. PowerShell Core ordering comes from the protected install
+    /// ordinary GeminiBridge token. PowerShell Core ordering comes from the protected install
     /// directory version rather than a process probe.
     pub fn resolve_for_broker(
         &self,
@@ -1075,7 +1075,7 @@ mod tests {
         assert_eq!(invocation.comspec, cmd);
         assert_eq!(invocation.command_line, "echo ok>nul && echo done 2> NUL");
         assert_eq!(invocation.output_encoding, "windows_oem");
-        assert!(!invocation.command_line.contains("nul.localbridge"));
+        assert!(!invocation.command_line.contains("nul.geminibridge"));
     }
 
     #[test]

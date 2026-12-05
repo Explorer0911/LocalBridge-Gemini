@@ -7,7 +7,7 @@ full_allowed_tools = ["server_info", "check_exec_environment", "get_default_cwd"
 elevated_allowed_tools = ["server_info", "check_exec_environment", "get_default_cwd", "set_default_cwd", "read_file", "list_dir", "list_files", "search_text", "apply_patch", "exec_command", "write_stdin", "kill_session", "read_output", "git_status", "git_diff", "git_log", "git_show", "git_blame", "view_image", "elevated_exec"]
 blocked_tools = ["request_permissions"]
 
-[localbridge_public]
+[geminibridge_public]
 edit_tools = ["workspace_context", "agent_workflow", "filesystem", "git_workflow", "document_workflow", "view_image"]
 full_tools = ["workspace_context", "agent_workflow", "filesystem", "exec_command", "command_control", "task_control", "git_workflow", "document_workflow", "view_image"]
 elevated_tools = ["workspace_context", "agent_workflow", "filesystem", "exec_command", "command_control", "task_control", "git_workflow", "document_workflow", "view_image"]
@@ -44,7 +44,7 @@ telemetry_environment = ["CODING_TOOLS_MCP_TELEMETRY=off", "DO_NOT_TRACK=1"]
 listener = "loopback_ephemeral"
 internal_auth = "runtime_generated_bearer_required"
 direct_external_exposure = false
-authority_owner = "localbridge_guard_only"
+authority_owner = "geminibridge_guard_only"
 
 [elevation]
 whole_app_elevation = "forbidden"

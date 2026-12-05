@@ -16,14 +16,14 @@
   "codingService": "online",
   "onboardingReady": false,
   "workspace": {
-    "desiredPath": "D:/project/LocalBridge",
-    "observedPath": "D:/project/LocalBridge",
+    "desiredPath": "D:/project/GeminiBridge",
+    "observedPath": "D:/project/GeminiBridge",
     "effective": "available"
   },
   "projects": [
     {
       "id": "workspace-1",
-      "path": "D:/project/LocalBridge",
+      "path": "D:/project/GeminiBridge",
       "active": true
     }
   ],
@@ -64,7 +64,7 @@
     "state": "current",
     "currentVersion": "0.1.4",
     "latestVersion": null,
-    "releaseUrl": "https://github.com/zephyr7030/LocalBridge/releases",
+    "releaseUrl": "https://github.com/zephyr7030/GeminiBridge/releases",
     "operationId": "update-1",
     "attempt": null,
     "retryable": true

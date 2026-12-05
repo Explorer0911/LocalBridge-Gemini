@@ -5,8 +5,8 @@ use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RegDeleteKeyW};
 #[test]
 fn current_user_run_registration_is_exact_background_command_and_reversible() {
     let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-    let subkey = format!(r"Software\LocalBridgeTests\LB014-{nonce}-{}", std::process::id());
-    let value = format!("LocalBridge-LB014-{nonce}");
+    let subkey = format!(r"Software\WeBridgeTests\LB014-{nonce}-{}", std::process::id());
+    let value = format!("WeBridge-LB014-{nonce}");
     let executable = std::env::current_exe().unwrap();
     let manager = AutostartManager::for_test(&executable, subkey.clone(), value).unwrap();
 

@@ -1,7 +1,7 @@
 # ChatGPT-side black-box client
 
 `client.mjs` is an external MCP client. It is deliberately located outside
-`src-tauri` and has no LocalBridge imports. The client only knows HTTP,
+`src-tauri` and has no GeminiBridge imports. The client only knows HTTP,
 JSON-RPC, MCP protocol headers, and the `Mcp-Session-Id` returned by
 `initialize`.
 
@@ -9,7 +9,7 @@ This placement prevents the test harness from bypassing the production
 transport, policy, scheduler, ownership, or lifecycle boundaries. It also means
 the client cannot discover a private runtime port from internal state. Give it
 either the real loopback PEP URL produced by a test fixture or the public Tunnel
-MCP URL shown by LocalBridge.
+MCP URL shown by GeminiBridge.
 
 The client does not automatically reconnect, retry, poll, cancel, or translate
 tool results. Those behaviors would hide the failures this suite is intended to
@@ -38,7 +38,7 @@ the test client itself adds no capabilities or privileged route.
 
 The loopback PEP now requires a per-process bearer before MCP initialization and
 on every request. The Rust fixture passes its test instance's bearer through
-`LOCALBRIDGE_TEST_MCP_HEADERS`; production does not expose a token-discovery
+`GEMINIBRIDGE_TEST_MCP_HEADERS`; production does not expose a token-discovery
 endpoint. Do not put this bearer in a URL, command-line argument, or test report.
 The supervised Tunnel supplies the internal bearer itself on the production path.
 
@@ -48,7 +48,7 @@ rewrite responses, pre-validate intentional invalid inputs, or treat an absent
 cached schema as an absent capability. Scenarios must discover the catalog for
 each new client when checking the output contract.
 
-`client.test.mjs` fixes the transport contract without starting LocalBridge.
+`client.test.mjs` fixes the transport contract without starting GeminiBridge.
 `command_lifecycle.mjs` is the single black-box driver for following an accepted
 public command through retryable poll-budget expiry to one durable terminal
 outcome; scenarios must reuse it instead of copying polling loops.

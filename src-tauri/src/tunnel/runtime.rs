@@ -14,10 +14,10 @@ use super::config::TunnelRuntimeConfig;
 use super::fault::{Retryability, TunnelError};
 use super::health::{ConnectorEndpoint, HealthEndpoint};
 
-const API_KEY_ENV: &str = "LOCALBRIDGE_RUNTIME_API_KEY";
-const MCP_GUARD_BEARER_ENV: &str = "LOCALBRIDGE_MCP_GUARD_BEARER";
+const API_KEY_ENV: &str = "GEMINIBRIDGE_RUNTIME_API_KEY";
+const MCP_GUARD_BEARER_ENV: &str = "GEMINIBRIDGE_MCP_GUARD_BEARER";
 const TUNNEL_ID_ENV: &str = "CONTROL_PLANE_TUNNEL_ID";
-const API_KEY_REFERENCE: &str = "env:LOCALBRIDGE_RUNTIME_API_KEY";
+const API_KEY_REFERENCE: &str = "env:GEMINIBRIDGE_RUNTIME_API_KEY";
 static HEALTH_GENERATION: AtomicU64 = AtomicU64::new(1);
 
 const REMOVED_PARENT_ENV: &[&str] = &[
@@ -480,7 +480,7 @@ mod tests {
             .expect("clock after epoch")
             .as_nanos();
         std::env::temp_dir().join(format!(
-            "localbridge-lb008-{label}-{}-{nonce}",
+            "geminibridge-lb008-{label}-{}-{nonce}",
             std::process::id()
         ))
     }

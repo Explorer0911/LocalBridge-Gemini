@@ -9,13 +9,13 @@ use std::sync::mpsc::{self, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use localbridge_lib::credentials::{
+use webridge_lib::credentials::{
     CredentialMetadata, CredentialStore, CredentialStoreError, SecretString,
 };
-use localbridge_lib::mcp::{
+use webridge_lib::mcp::{
     CodingToolsPermissionMode, CodingToolsRuntime, CodingToolsRuntimeConfig, InternalBearer,
 };
-use localbridge_lib::tunnel::{TunnelError, TunnelId, TunnelRestartPrimitive, TunnelRuntimeConfig};
+use webridge_lib::tunnel::{TunnelError, TunnelId, TunnelRestartPrimitive, TunnelRuntimeConfig};
 use serde_json::json;
 
 const TUNNEL_ID: &str = "tunnel_0123456789abcdef0123456789abcdef";
@@ -34,7 +34,7 @@ fn unique_temp_dir(label: &str) -> PathBuf {
         .expect("clock after epoch")
         .as_nanos();
     let path = std::env::temp_dir().join(format!(
-        "localbridge-lb019pre-no-console-{label}-{}-{nonce}",
+        "webridge-lb019pre-no-console-{label}-{}-{nonce}",
         std::process::id()
     ));
     fs::create_dir_all(&path).expect("create no-console temp directory");
@@ -81,7 +81,7 @@ fn assert_no_visible_descendant_windows(label: &str, pid: u32) {
 }
 
 fn release_executable() -> Option<PathBuf> {
-    let value = std::env::var_os("LOCALBRIDGE_RELEASE_EXE")?;
+    let value = std::env::var_os("GEMINIBRIDGE_RELEASE_EXE")?;
     let path = PathBuf::from(value);
     assert!(
         path.is_absolute(),
@@ -110,7 +110,7 @@ fn spawn_release(executable: &Path, background: bool, label: &str) -> (Child, Pa
         .env("APPDATA", &roaming_app_data)
         .env("TEMP", &temp)
         .env("TMP", &temp);
-    let child = command.spawn().expect("spawn release LocalBridge");
+    let child = command.spawn().expect("spawn release WeBridge");
     (child, local_app_data)
 }
 

@@ -3,7 +3,7 @@ import { pathToFileURL } from "node:url";
 import { runStages, selectStages, validateStages } from "./process.mjs";
 
 export function cargoCommand(args, environment = process.env) {
-  const targetDir = environment.LOCALBRIDGE_CARGO_TARGET_DIR?.trim();
+  const targetDir = environment.GEMINIBRIDGE_CARGO_TARGET_DIR?.trim();
   return {
     program: "cargo",
     args: [
@@ -65,7 +65,7 @@ export const CI_STAGES = validateStages([
   {
     id: "tsnet-test",
     label: "embedded Tailscale sidecar tests",
-    program: process.env.LOCALBRIDGE_GO_EXE || "go",
+    program: process.env.GEMINIBRIDGE_GO_EXE || "go",
     args: ["-C", "tools/tsnet-funnel", "test", "-mod=readonly", "./..."],
   },
   {

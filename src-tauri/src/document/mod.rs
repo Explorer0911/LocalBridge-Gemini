@@ -1230,7 +1230,7 @@ mod tests {
 
     fn fixture() -> (std::path::PathBuf, DocumentService) {
         let root = std::env::temp_dir().join(format!(
-            "localbridge-document-{}-{}",
+            "geminibridge-document-{}-{}",
             std::process::id(),
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)

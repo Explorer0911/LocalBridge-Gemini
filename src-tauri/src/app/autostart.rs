@@ -17,7 +17,7 @@ use windows_sys::Win32::System::Registry::{
 };
 
 pub const CURRENT_USER_RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-pub const LOCALBRIDGE_RUN_VALUE: &str = "Gemini Web Bridge";
+pub const GEMINIBRIDGE_RUN_VALUE: &str = "Gemini Web Bridge";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AutostartError {
@@ -55,7 +55,7 @@ pub struct AutostartManager {
 impl AutostartManager {
     pub fn for_current_executable() -> Result<Self, AutostartError> {
         let executable = std::env::current_exe().map_err(|_| AutostartError::InvalidExecutable)?;
-        Self::new(executable, CURRENT_USER_RUN_KEY, LOCALBRIDGE_RUN_VALUE)
+        Self::new(executable, CURRENT_USER_RUN_KEY, GEMINIBRIDGE_RUN_VALUE)
     }
 
     fn new(

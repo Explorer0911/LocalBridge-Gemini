@@ -6,7 +6,7 @@ use std::process::{Child, Command};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use localbridge_lib::runtime::{
+use webridge_lib::runtime::{
     ManagedProcessSpec, ProcessSnapshot, SnapshotDisposition, StopDisposition,
     WindowsProcessSupervisor,
 };
@@ -16,7 +16,7 @@ use windows_sys::Win32::System::Threading::{OpenProcess, WaitForSingleObject};
 const SYNCHRONIZE_ACCESS: u32 = 0x0010_0000;
 
 fn helper_dir(root_pid: u32) -> PathBuf {
-    std::env::temp_dir().join(format!("localbridge-lb004-{root_pid}"))
+    std::env::temp_dir().join(format!("webridge-lb004-{root_pid}"))
 }
 
 fn helper_spec() -> ManagedProcessSpec {
@@ -139,7 +139,7 @@ fn stale_persisted_pid_cannot_target_unrelated_process() {
     let current = supervisor.snapshot().clone();
     let stale = ProcessSnapshot {
         pid: unrelated_pid,
-        generation: localbridge_lib::runtime::ProcessGeneration::from_persisted_value(
+        generation: webridge_lib::runtime::ProcessGeneration::from_persisted_value(
             current.generation.as_u64().saturating_sub(1),
         ),
         ..current

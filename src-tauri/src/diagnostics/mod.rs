@@ -956,7 +956,7 @@ pub fn export_snapshot(
         .unwrap_or_default()
         .as_secs();
     let sequence = EXPORT_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-    let path = directory.join(format!("localbridge-diagnostics-{seconds}-{sequence}.json"));
+    let path = directory.join(format!("geminibridge-diagnostics-{seconds}-{sequence}.json"));
     let mut export = serde_json::to_value(snapshot).map_err(std::io::Error::other)?;
     if let Some(object) = export.as_object_mut() {
         object.remove("activeWorkspacePath");
@@ -990,7 +990,7 @@ fn prune_diagnostic_exports(directory: &Path, retain: usize) -> std::io::Result<
             path.file_name()
                 .and_then(|name| name.to_str())
                 .is_some_and(|name| {
-                    name.starts_with("localbridge-diagnostics-") && name.ends_with(".json")
+                    name.starts_with("geminibridge-diagnostics-") && name.ends_with(".json")
                 })
         })
         .collect::<Vec<_>>();

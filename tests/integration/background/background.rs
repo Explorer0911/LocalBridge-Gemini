@@ -42,13 +42,13 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 #[test]
 fn startup_mode_is_decided_before_tauri_window_creation() {
     assert_eq!(
-        StartupMode::from_args(["LocalBridge.exe", "--background"]),
+        StartupMode::from_args(["WeBridge.exe", "--background"]),
         StartupMode::Background
     );
     assert!(!StartupMode::Background.creates_main_window_at_startup());
     assert!(StartupMode::Foreground.creates_main_window_at_startup());
     assert_eq!(
-        StartupMode::from_args(["LocalBridge.exe", "--other"]),
+        StartupMode::from_args(["WeBridge.exe", "--other"]),
         StartupMode::Foreground
     );
 }
@@ -452,9 +452,9 @@ fn runtime_reconciler_applies_workspace_without_command_layer_plan_interpretatio
 #[cfg(windows)]
 fn ui_ready_test_config(workspace: &str) -> ProductionRuntimeConfig {
     ProductionRuntimeConfig::new(
-        PathBuf::from(r"C:\LocalBridge"),
+        PathBuf::from(r"C:\WeBridge"),
         PathBuf::from(workspace),
-        PathBuf::from(r"C:\LocalBridge-health"),
+        PathBuf::from(r"C:\WeBridge-health"),
         TunnelId::new("tunnel_0123456789abcdef0123456789abcdef").unwrap(),
     )
 }
@@ -721,7 +721,7 @@ fn actual_temp_dir(label: &str) -> PathBuf {
         .expect("clock after epoch")
         .as_nanos();
     let path = std::env::temp_dir().join(format!(
-        "localbridge-lb013-{label}-{}-{nonce}",
+        "webridge-lb013-{label}-{}-{nonce}",
         std::process::id()
     ));
     fs::create_dir_all(&path).expect("create LB-013 temp directory");

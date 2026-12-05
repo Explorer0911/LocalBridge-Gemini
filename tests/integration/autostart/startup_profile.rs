@@ -6,7 +6,7 @@ const VALID_TUNNEL: &str = "tunnel_01401401401401401401401401401401";
 
 fn temp_store(label: &str) -> (PathBuf, StartupProfileStore) {
     let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-    let root = std::env::temp_dir().join(format!("localbridge-lb014-profile-{label}-{}-{nonce}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("webridge-lb014-profile-{label}-{}-{nonce}", std::process::id()));
     fs::create_dir_all(&root).unwrap();
     let store = StartupProfileStore::new(root.join(STARTUP_PROFILE_FILE_NAME));
     (root, store)

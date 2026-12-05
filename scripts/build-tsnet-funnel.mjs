@@ -11,12 +11,12 @@ const devOutput = resolve(root, "runtime/tailscale-funnel");
 const env = { ...process.env, CGO_ENABLED: "0", GOOS: "windows", GOARCH: "amd64", GOAMD64: "v1" };
 const localToolchain = resolve(root, "src-tauri/target/tsnet-toolchain");
 const localGo = resolve(localToolchain, "go/bin/go.exe");
-if (!env.LOCALBRIDGE_GO_EXE && existsSync(localGo)) {
-  env.LOCALBRIDGE_GO_EXE = localGo;
+if (!env.GEMINIBRIDGE_GO_EXE && existsSync(localGo)) {
+  env.GEMINIBRIDGE_GO_EXE = localGo;
   env.GOCACHE ||= resolve(localToolchain, "cache");
   env.GOMODCACHE ||= resolve(localToolchain, "modules");
 }
-const go = env.LOCALBRIDGE_GO_EXE || "go";
+const go = env.GEMINIBRIDGE_GO_EXE || "go";
 const staging = resolve(root, "src-tauri/target/tsnet-package");
 mkdirSync(output, { recursive: true });
 mkdirSync(staging, { recursive: true });
@@ -88,7 +88,7 @@ try {
       "{{with .Module}}{{if not .Main}}{{.Path}}\t{{.Version}}\t{{.Dir}}{{end}}{{end}}", ".",
     ], true);
     const modules = [...new Set(entries.split(/\r?\n/).filter(Boolean))].sort();
-    const licenseText = ["LocalBridge embedded Tailscale Funnel dependencies\n",
+    const licenseText = ["GeminiBridge embedded Tailscale Funnel dependencies\n",
       "=== Go standard library ===\n", ...readNotices(goRoot)];
     for (const row of modules) {
       const [name, version, directory] = row.split("\t");

@@ -22,6 +22,7 @@ import {
   formatRemaining,
   isToolCallLog,
   parseActivityLog,
+  channelSlot,
   shortPermissionLabels,
 } from "./webBridgeTypes";
 
@@ -53,6 +54,7 @@ export function GeminiWeb({
 
   const [webFolder, setWebFolder] = useState(initialStatus?.folder ?? "");
   const [localFolder, setLocalFolder] = useState(initialStatus?.localFolder ?? initialStatus?.folder ?? "");
+  const [deepseekFolder, setDeepseekFolder] = useState(initialStatus?.deepseekFolder ?? initialStatus?.folder ?? "");
   const [recentFolders, setRecentFolders] = useState<string[]>(
     initialStatus?.recentFolders ?? [],
   );
@@ -62,15 +64,20 @@ export function GeminiWeb({
   const [tailscaleEngine, setTailscaleEngine] = useState<TailscaleEngine>(
     initialStatus?.tailscaleEngine ?? "embedded",
   );
-  const [tailscaleHostname, setTailscaleHostname] = useState("gemini-bridge");
+  const [tailscaleHostname, setTailscaleHostname] = useState("webridge");
   const [tailscaleAuthKey, setTailscaleAuthKey] = useState("");
   const [localPort, setLocalPort] = useState("38450");
+  const [deepseekPort, setDeepseekPort] = useState("38451");
   const [extensionOrigin, setExtensionOrigin] = useState("");
+  const [deepseekExtensionOrigin, setDeepseekExtensionOrigin] = useState("");
   const [permissionLevel, setPermissionLevel] = useState<PermissionLevel>(
     initialStatus?.permissionLevel ?? "autoRead",
   );
   const [localPermissionLevel, setLocalPermissionLevel] = useState<PermissionLevel>(
     initialStatus?.localPermissionLevel ?? initialStatus?.permissionLevel ?? "autoRead",
+  );
+  const [deepseekPermissionLevel, setDeepseekPermissionLevel] = useState<PermissionLevel>(
+    initialStatus?.deepseekPermissionLevel ?? initialStatus?.permissionLevel ?? "autoRead",
   );
   const [shellAutoApprove, setShellAutoApprove] = useState(
     initialStatus?.shellAutoApprove ?? false,
@@ -78,17 +85,22 @@ export function GeminiWeb({
   const [localShellAutoApprove, setLocalShellAutoApprove] = useState(
     initialStatus?.localShellAutoApprove ?? initialStatus?.shellAutoApprove ?? false,
   );
+  const [deepseekShellAutoApprove, setDeepseekShellAutoApprove] = useState(
+    initialStatus?.deepseekShellAutoApprove ?? initialStatus?.shellAutoApprove ?? false,
+  );
   const [allowListFiles, setAllowListFiles] = useState(
     initialStatus?.allowListFiles ?? true,
   );
   const [wakeOnApproval, setWakeOnApproval] = useState(true);
   const [autoStart, setAutoStart] = useState(initialStatus?.autoStart ?? false);
   const [localAutoStart, setLocalAutoStart] = useState(initialStatus?.localAutoStart ?? false);
+  const [deepseekAutoStart, setDeepseekAutoStart] = useState(initialStatus?.deepseekAutoStart ?? false);
   const [presets, setPresets] = useState<PresetCommand[]>(initialStatus?.presets ?? []);
 
   const [status, setStatus] = useState<WebBridgeStatus | null>(initialStatus);
   const [idleLogs, setIdleLogs] = useState<LogEntry[]>([]);
   const [localIdleLogs, setLocalIdleLogs] = useState<LogEntry[]>([]);
+  const [deepseekIdleLogs, setDeepseekIdleLogs] = useState<LogEntry[]>([]);
   const [statusUnavailable, setStatusUnavailable] = useState(false);
   const [toast, setToast] = useState<{ text: string; isError: boolean } | null>(
     initialToast
@@ -138,7 +150,7 @@ export function GeminiWeb({
         setLocalFolder(cfg.localFolder ?? cfg.folder);
         if (Array.isArray(cfg.recentFolders)) setRecentFolders(cfg.recentFolders);
         setTailscaleEngine(cfg.tailscaleEngine ?? "embedded");
-        setTailscaleHostname(cfg.tailscaleHostname ?? "gemini-bridge");
+        setTailscaleHostname(cfg.tailscaleHostname ?? "webridge");
         setLocalPort(cfg.localPort === 0 ? "" : String(cfg.localPort ?? 38450));
         setExtensionOrigin(cfg.extensionOrigin ?? "");
         setRememberFolders(cfg.rememberFolders ?? true);
@@ -150,6 +162,7 @@ export function GeminiWeb({
         setWakeOnApproval(cfg.wakeOnApproval ?? true);
         setAutoStart(cfg.autoStart ?? false);
         setLocalAutoStart(cfg.localAutoStart ?? false);
+        setDeepseekAutoStart(cfg.deepseekAutoStart ?? false);
         if (Array.isArray(cfg.presets)) setPresets(cfg.presets);
       })
       .catch(() => undefined);
@@ -184,7 +197,7 @@ export function GeminiWeb({
       .catch(() => undefined);
     const getPollIntervalMs = () => {
       if (document.hidden) return 8000;
-      return Boolean(status?.mcpUrl || status?.localRunning) ? 2000 : 5000;
+      return Boolean(status?.mcpUrl || status?.localRunning || status?.deepseekRunning) ? 2000 : 5000;
     };
     let currentMs = getPollIntervalMs();
     const onVisibilityChange = () => {
@@ -209,12 +222,13 @@ export function GeminiWeb({
       document.removeEventListener("visibilitychange", onVisibilityChange);
       if (unlisten) unlisten();
     };
-  }, [refresh, status?.mcpUrl, status?.localRunning]);
+  }, [refresh, status?.mcpUrl, status?.localRunning, status?.deepseekRunning]);
 
-  const channel: BridgeChannel = page === "web" ? "web" : "local";
+  const channel: BridgeChannel = page === "web" ? "web" : page === "aistudio" ? "local" : "deepseek";
   const webPendingCount = (status?.pendingOAuth?.length ?? 0) + (status?.pending?.length ?? 0);
   const localPendingCount = status?.localPending?.length ?? 0;
-  const pendingTotal = channel === "web" ? webPendingCount : localPendingCount;
+  const deepseekPendingCount = status?.deepseekPending?.length ?? 0;
+  const pendingTotal = channel === "web" ? webPendingCount : channel === "local" ? localPendingCount : deepseekPendingCount;
 
   useEffect(() => {
     if (pendingTotal > prevPendingCountRef.current) {
@@ -254,20 +268,30 @@ export function GeminiWeb({
     }
   }
 
+  const localSlot = channelSlot(status, "local");
+  const deepseekSlot = channelSlot(status, "deepseek");
   const currentWebFolder = status?.folder ?? webFolder;
   const currentLocalFolder = status?.localFolder ?? (status?.folder || localFolder);
+  const currentDeepseekFolder = deepseekSlot.folder ?? (status?.folder || deepseekFolder);
+  const deepseekPermission = deepseekSlot.permissionLevel ?? deepseekPermissionLevel;
+  const deepseekShellAuto = deepseekSlot.shellAutoApprove ?? deepseekShellAutoApprove;
+  const deepseekAutoStartFlag = deepseekSlot.autoStart ?? deepseekAutoStart;
+  const fixedDeepseekPort = deepseekPort.trim() === "" ? 0 : Number(deepseekPort);
+  const invalidDeepseekPort = deepseekPort.trim() !== "" && (!/^\d+$/.test(deepseekPort.trim()) || !Number.isInteger(fixedDeepseekPort) || fixedDeepseekPort < 1 || fixedDeepseekPort > 65535);
+  const deepseekUrl = deepseekSlot.mcpUrl ?? null;
+  const deepseekRunning = Boolean(deepseekSlot.running ?? deepseekUrl);
   const selectedFolder = channel === "web" ? currentWebFolder : currentLocalFolder;
   const channelLabel = channel === "web" ? "Web" : "AI Studio";
   const savedFolders = status?.recentFolders ?? recentFolders;
   const rememberSelectedFolders = status?.rememberFolders ?? rememberFolders;
   const webPermission = status?.permissionLevel ?? permissionLevel;
-  const localPermission = status?.localPermissionLevel ?? localPermissionLevel;
-  const currentPerm = channel === "web" ? webPermission : localPermission;
+  const localPermission = localSlot.permissionLevel ?? localPermissionLevel;
+  const currentPerm: PermissionLevel = channel === "web" ? webPermission : channel === "local" ? localPermission : deepseekPermission;
   const webShellAuto = status?.shellAutoApprove ?? shellAutoApprove;
-  const localShellAuto = status?.localShellAutoApprove ?? localShellAutoApprove;
+  const localShellAuto = localSlot.shellAutoApprove ?? localShellAutoApprove;
   const currentShellAuto = channel === "web" ? webShellAuto : localShellAuto;
   const webAutoStart = status?.autoStart ?? autoStart;
-  const studioAutoStart = status?.localAutoStart ?? localAutoStart;
+  const studioAutoStart = localSlot.autoStart ?? localAutoStart;
   const currentAutoStart = channel === "web" ? webAutoStart : studioAutoStart;
   const currentPresets = status?.presets ?? presets;
   const nodeHostname = tailscaleHostname.trim().toLowerCase();
@@ -307,7 +331,7 @@ export function GeminiWeb({
   }
 
   async function startBridge(target: BridgeChannel) {
-    const targetFolder = target === "web" ? currentWebFolder : currentLocalFolder;
+    const targetFolder = target === "web" ? currentWebFolder : target === "local" ? currentLocalFolder : currentDeepseekFolder;
     if (!targetFolder.trim()) {
       setActiveModal("projects");
       setMessage("请先选择一个工作目录", true);
@@ -319,6 +343,11 @@ export function GeminiWeb({
       return;
     }
     if (target === "local" && invalidLocalPort) {
+      setActiveModal("settings");
+      setMessage("本机端口格式无效，请在设置中修改", true);
+      return;
+    }
+    if (target === "deepseek" && invalidDeepseekPort) {
       setActiveModal("settings");
       setMessage("本机端口格式无效，请在设置中修改", true);
       return;
@@ -337,18 +366,22 @@ export function GeminiWeb({
       config: {
         folder: currentWebFolder,
         localFolder: currentLocalFolder,
+        deepseekFolder: currentDeepseekFolder,
         tunnelMode: target === "web" ? "tailscale" : "local",
         tailscaleEngine,
         tailscaleHostname: nodeHostname,
         tailscaleAuthKey: authKey || null,
         permissionLevel: webPermission,
         localPermissionLevel: localPermission,
+        deepseekPermissionLevel: deepseekPermission,
         shellAutoApprove: webShellAuto,
         localShellAutoApprove: localShellAuto,
+        deepseekShellAutoApprove: deepseekShellAuto,
         allowListFiles,
         wakeOnApproval,
         autoStart: webAutoStart,
         localAutoStart: studioAutoStart,
+        deepseekAutoStart: deepseekAutoStartFlag,
         rememberFolders: rememberSelectedFolders,
         localPort: target === "local" ? fixedPort : undefined,
         extensionOrigin: extensionOrigin.trim() || null,
@@ -359,12 +392,12 @@ export function GeminiWeb({
   async function stopBridge(target: BridgeChannel) {
     await invoke("gemini_web_stop", { channel: target });
     if (target === "web") setStaticCreds(null);
-    setMessage(target === "web" ? "已停止 Web 桥接。" : "已停止 AI Studio 本机直连。");
+    setMessage(target === "web" ? "已停止 Web 桥接。" : target === "local" ? "已停止 AI Studio 本机直连。" : "已停止 DeepSeek Web 本机直连。");
   }
 
   async function selectFolder(target: string) {
     const message = await invoke<string>("gemini_web_set_folder", { folder: target, channel });
-    (channel === "web" ? setWebFolder : setLocalFolder)(target);
+    (channel === "web" ? setWebFolder : channel === "local" ? setLocalFolder : setDeepseekFolder)(target);
     const saved = await invoke<SavedConfig>("gemini_web_load_config");
     setRecentFolders(saved.recentFolders ?? []);
     setMessage(message);
@@ -412,7 +445,8 @@ export function GeminiWeb({
   }
 
   async function copyConnection(url: string, tokenOnly = false) {
-    if (url !== localUrl) {
+    const isLoopbackUrl = url === localUrl || url === deepseekUrl;
+    if (!isLoopbackUrl) {
       await copyText(url);
       return;
     }
@@ -420,7 +454,7 @@ export function GeminiWeb({
       const connection = await invoke<{
         authenticatedUrl: string;
         token: string;
-      }>("gemini_web_loopback_connection");
+      }>("gemini_web_loopback_connection", { channel: url === deepseekUrl ? "deepseek" : "local" });
       if (tokenOnly) {
         await navigator.clipboard.writeText(connection.token);
         setMessage("已复制本机 Bearer 口令");
@@ -453,6 +487,7 @@ export function GeminiWeb({
             : "正在启动 Web 桥接…";
 
   const localDotClass = localRunning ? "status-ready" : "status-unknown";
+  const deepseekDotClass = deepseekRunning ? "status-ready" : "status-unknown";
 
   const approvalsAndTasks = (
     <>
@@ -1189,14 +1224,14 @@ export function GeminiWeb({
           onChangePermission={(lvl) => {
             void run(async () => {
               const message = await invoke<string>("gemini_web_set_permission", { permissionLevel: lvl, channel });
-              (channel === "web" ? setPermissionLevel : setLocalPermissionLevel)(lvl);
+              (channel === "web" ? setPermissionLevel : channel === "local" ? setLocalPermissionLevel : setDeepseekPermissionLevel)(lvl);
               setMessage(message);
             });
           }}
           onChangeShellAutoApprove={(enabled) => {
             void run(async () => {
               const message = await invoke<string>("gemini_web_set_shell_auto_approve", { enabled, channel });
-              (channel === "web" ? setShellAutoApprove : setLocalShellAutoApprove)(enabled);
+              (channel === "web" ? setShellAutoApprove : channel === "local" ? setLocalShellAutoApprove : setDeepseekShellAutoApprove)(enabled);
               setMessage(message);
             });
           }}
@@ -1301,3 +1336,5 @@ export function GeminiWeb({
     </main>
   );
 }
+
+export { GeminiWeb as WeBridge };

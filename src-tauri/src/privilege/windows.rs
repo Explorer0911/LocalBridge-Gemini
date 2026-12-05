@@ -368,7 +368,7 @@ fn validate_broker_executable(
     let valid_name = broker_executable
         .file_name()
         .and_then(|value| value.to_str())
-        .is_some_and(|value| value.eq_ignore_ascii_case("localbridge-privileged-broker.exe"));
+        .is_some_and(|value| value.eq_ignore_ascii_case("geminibridge-privileged-broker.exe"));
     if !broker_executable.is_absolute() || !current_executable.is_absolute() || !valid_name {
         return Err(UacLaunchError::InvalidBrokerExecutable);
     }
@@ -385,7 +385,7 @@ fn validate_broker_executable(
         .ok_or(UacLaunchError::InvalidBrokerExecutable)?
         .to_path_buf();
     let expected = install_root
-        .join("localbridge-privileged-broker.exe")
+        .join("geminibridge-privileged-broker.exe")
         .canonicalize()
         .map_err(|_| UacLaunchError::InvalidBrokerExecutable)?;
     let requested = broker_executable
@@ -677,7 +677,7 @@ impl NamedPipeServer {
             write!(&mut suffix_text, "{byte:02x}").expect("writing to String cannot fail");
         }
         let suffix = suffix_text;
-        let name = format!(r"\\.\pipe\LocalBridge-Privileged-{suffix}");
+        let name = format!(r"\\.\pipe\GeminiBridge-Privileged-{suffix}");
         let current_user_sid = current_user_sid_string()?;
         let sddl = current_user_pipe_sddl(&current_user_sid);
         let mut descriptor: *mut c_void = null_mut();
@@ -1027,25 +1027,25 @@ mod tests {
         let a = NamedPipeServer::create().unwrap();
         let b = NamedPipeServer::create().unwrap();
         assert_ne!(a.name(), b.name());
-        assert!(a.name().starts_with(r"\\.\pipe\LocalBridge-Privileged-"));
+        assert!(a.name().starts_with(r"\\.\pipe\GeminiBridge-Privileged-"));
     }
 
     #[test]
     fn explicit_uac_parameters_contain_only_pipe_and_generation() {
         let parameters = build_uac_parameters(
-            r"\\.\pipe\LocalBridge-Privileged-0123456789abcdef0123456789abcdef",
+            r"\\.\pipe\GeminiBridge-Privileged-0123456789abcdef0123456789abcdef",
             9,
         )
         .unwrap();
         assert_eq!(
             parameters,
-            r"--pipe \\.\pipe\LocalBridge-Privileged-0123456789abcdef0123456789abcdef --generation 9"
+            r"--pipe \\.\pipe\GeminiBridge-Privileged-0123456789abcdef0123456789abcdef --generation 9"
         );
         for forbidden in ["nonce", "secret", "token", "password", "api-key"] {
             assert!(!parameters.to_ascii_lowercase().contains(forbidden));
         }
         assert!(build_uac_parameters("bad pipe", 1).is_err());
-        assert!(build_uac_parameters(r"\\.\pipe\LocalBridge-Privileged-a", 0).is_err());
+        assert!(build_uac_parameters(r"\\.\pipe\GeminiBridge-Privileged-a", 0).is_err());
     }
 
     #[test]
@@ -1055,17 +1055,17 @@ mod tests {
             .unwrap()
             .as_nanos();
         let root = std::env::temp_dir().join(format!(
-            "localbridge-broker-trust-{}-{nonce}",
+            "geminibridge-broker-trust-{}-{nonce}",
             std::process::id()
         ));
         let protected = root.join("Program Files");
-        let install = protected.join("LocalBridge");
+        let install = protected.join("GeminiBridge");
         let decoy = root.join("attacker");
         fs::create_dir_all(&install).unwrap();
         fs::create_dir_all(&decoy).unwrap();
-        let app = install.join("localbridge.exe");
-        let broker = install.join("localbridge-privileged-broker.exe");
-        let decoy_broker = decoy.join("localbridge-privileged-broker.exe");
+        let app = install.join("geminibridge.exe");
+        let broker = install.join("geminibridge-privileged-broker.exe");
+        let decoy_broker = decoy.join("geminibridge-privileged-broker.exe");
         fs::write(&app, b"test app").unwrap();
         fs::write(&broker, b"trusted test broker").unwrap();
         fs::write(&decoy_broker, b"attacker test broker").unwrap();
@@ -1105,11 +1105,11 @@ mod tests {
             .unwrap()
             .as_nanos();
         let root = std::env::temp_dir().join(format!(
-            "localbridge-dev-broker-pin-{}-{nonce}",
+            "geminibridge-dev-broker-pin-{}-{nonce}",
             std::process::id()
         ));
         fs::create_dir_all(&root).unwrap();
-        let broker = root.join("localbridge-privileged-broker.exe");
+        let broker = root.join("geminibridge-privileged-broker.exe");
         fs::write(&broker, b"development broker fixture").unwrap();
 
         let pin = pin_development_broker(&broker).unwrap();

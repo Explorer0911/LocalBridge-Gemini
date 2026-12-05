@@ -1,23 +1,23 @@
 [package]
-name = "localbridge"
+name = "webridge"
 version = "0.1.5"
-description = "LocalBridge desktop shell"
-authors = ["LocalBridge"]
+description = "WeBridge desktop shell"
+authors = ["WeBridge"]
 edition = "2024"
 rust-version = "1.85"
 autobins = false
-default-run = "localbridge"
+default-run = "webridge"
 
 [lib]
-name = "localbridge_lib"
+name = "webridge_lib"
 crate-type = ["rlib", "cdylib", "staticlib"]
 
 [[bin]]
-name = "localbridge"
+name = "webridge"
 path = "src/main.rs"
 
 [[bin]]
-name = "localbridge-privileged-broker"
+name = "webridge-privileged-broker"
 path = "bin/privileged-broker/main.rs"
 
 [build-dependencies]

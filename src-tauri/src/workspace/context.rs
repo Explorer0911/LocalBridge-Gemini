@@ -382,7 +382,7 @@ mod tests {
             .unwrap()
             .as_nanos();
         let root = std::env::temp_dir().join(format!(
-            "localbridge-context-relevance-{}-{nonce}",
+            "geminibridge-context-relevance-{}-{nonce}",
             std::process::id()
         ));
         fs::create_dir_all(root.join("src/runtime")).unwrap();
@@ -420,11 +420,11 @@ mod tests {
             .unwrap()
             .as_nanos();
         let root = std::env::temp_dir().join(format!(
-            "localbridge-context-root-{}-{nonce}",
+            "geminibridge-context-root-{}-{nonce}",
             std::process::id()
         ));
         let outside = std::env::temp_dir().join(format!(
-            "localbridge-context-outside-{}-{nonce}",
+            "geminibridge-context-outside-{}-{nonce}",
             std::process::id()
         ));
         fs::create_dir_all(&root).unwrap();
@@ -462,11 +462,11 @@ mod tests {
             .unwrap()
             .as_nanos();
         let root = std::env::temp_dir().join(format!(
-            "localbridge-context-race-root-{}-{nonce}",
+            "geminibridge-context-race-root-{}-{nonce}",
             std::process::id()
         ));
         let outside = std::env::temp_dir().join(format!(
-            "localbridge-context-race-outside-{}-{nonce}",
+            "geminibridge-context-race-outside-{}-{nonce}",
             std::process::id()
         ));
         let safe = root.join("safe");

@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use super::OperationError;
 
 const GITHUB_REPOSITORY_MAX_BYTES: usize = 200;
-pub const OFFICIAL_GITHUB_REPOSITORY: &str = "zephyr7030/LocalBridge";
+pub const OFFICIAL_GITHUB_REPOSITORY: &str = "zephyr7030/GeminiBridge";
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -233,13 +233,13 @@ mod tests {
 
     #[test]
     fn github_repository_and_release_links_are_exactly_scoped() {
-        let repository = GitHubRepository::new("owner/LocalBridge").unwrap();
+        let repository = GitHubRepository::new("owner/GeminiBridge").unwrap();
         assert_eq!(
             repository.latest_api_url(),
-            "https://api.github.com/repos/owner/LocalBridge/releases/latest"
+            "https://api.github.com/repos/owner/GeminiBridge/releases/latest"
         );
         assert!(
-            repository.owns_release_url("https://github.com/owner/LocalBridge/releases/tag/v1.2.3")
+            repository.owns_release_url("https://github.com/owner/GeminiBridge/releases/tag/v1.2.3")
         );
         assert!(!repository.owns_release_url("https://example.invalid/releases/v1.2.3"));
         assert!(GitHubRepository::new("owner/repo/extra").is_err());
@@ -249,7 +249,7 @@ mod tests {
         );
         assert_eq!(
             GitHubRepository::official().releases_url(),
-            "https://github.com/zephyr7030/LocalBridge/releases"
+            "https://github.com/zephyr7030/GeminiBridge/releases"
         );
     }
 }

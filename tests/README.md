@@ -1,4 +1,4 @@
-# LocalBridge test structure
+# GeminiBridge test structure
 
 The test tree is organized by behavior boundary, not by refactor generation:
 
@@ -13,7 +13,7 @@ The test tree is organized by behavior boundary, not by refactor generation:
 
 The ChatGPT simulator is not a production command, debug endpoint, or tool. It
 must be given the real loopback PEP or public Tunnel MCP URL and never imports
-LocalBridge internals. One client process owns one MCP session so detached
+GeminiBridge internals. One client process owns one MCP session so detached
 command ownership, cancellation, transport failures, and terminal convergence
 remain observable without automatic reconnects or projection fallbacks.
 
@@ -41,7 +41,7 @@ node tests/e2e/onboarding/fixed_window_runtime_e2e.mjs dashboard --production-as
 ```
 
 If the desktop app is already running from Cargo's default debug directory, set
-`LOCALBRIDGE_CARGO_TARGET_DIR=src-tauri/target/local-gate` for the shared gate. This changes
+`GEMINIBRIDGE_CARGO_TARGET_DIR=src-tauri/target/local-gate` for the shared gate. This changes
 only Cargo's build-output location; it does not skip or replace any declared stage.
 
 After the client emits `type=ready`, write one JSON object per line:

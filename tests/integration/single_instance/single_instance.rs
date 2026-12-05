@@ -8,8 +8,8 @@ fn names() -> (String, String) {
         .unwrap()
         .as_nanos();
     (
-        format!(r"Local\LocalBridge.Test.Single.{nonce}.{}", std::process::id()),
-        format!(r"Local\LocalBridge.Test.Wake.{nonce}.{}", std::process::id()),
+        format!(r"Local\WeBridge.Test.Single.{nonce}.{}", std::process::id()),
+        format!(r"Local\WeBridge.Test.Wake.{nonce}.{}", std::process::id()),
     )
 }
 

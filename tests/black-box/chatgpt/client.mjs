@@ -231,7 +231,7 @@ export function parseExtraHeaders(value) {
   try {
     parsed = JSON.parse(value);
   } catch {
-    throw clientError("InvalidHeaders", "LOCALBRIDGE_TEST_MCP_HEADERS must be JSON");
+    throw clientError("InvalidHeaders", "GEMINIBRIDGE_TEST_MCP_HEADERS must be JSON");
   }
   if (parsed == null || Array.isArray(parsed) || typeof parsed !== "object") {
     throw clientError("InvalidHeaders", "MCP headers must be a JSON object");
@@ -360,7 +360,7 @@ export class ChatGptMcpClient {
       params: {
         protocolVersion: MCP_PROTOCOL_VERSION,
         capabilities: {},
-        clientInfo: { name: "localbridge-chatgpt-simulator", version: "1" },
+        clientInfo: { name: "webridge-chatgpt-simulator", version: "1" },
       },
     });
     if (initialize.transport.status < 200 || initialize.transport.status >= 300) {
@@ -573,9 +573,9 @@ export async function runJsonLines({ client, input, output }) {
 
 export function parseArguments(args, environment = process.env) {
   const options = {
-    endpoint: environment.LOCALBRIDGE_TEST_MCP_URL,
-    extraHeaders: parseExtraHeaders(environment.LOCALBRIDGE_TEST_MCP_HEADERS),
-    timeoutMs: environment.LOCALBRIDGE_TEST_MCP_TIMEOUT_MS,
+    endpoint: environment.GEMINIBRIDGE_TEST_MCP_URL,
+    extraHeaders: parseExtraHeaders(environment.GEMINIBRIDGE_TEST_MCP_HEADERS),
+    timeoutMs: environment.GEMINIBRIDGE_TEST_MCP_TIMEOUT_MS,
   };
   for (let index = 0; index < args.length; index += 1) {
     const argument = args[index];
@@ -590,7 +590,7 @@ export function parseArguments(args, environment = process.env) {
 
 export function usage() {
   return [
-    "LocalBridge ChatGPT-side MCP simulator",
+    "WeBridge ChatGPT-side MCP simulator",
     "",
     "Usage:",
     "  node tests/black-box/chatgpt/client.mjs --url <mcp-url> [--timeout-ms <ms>]",
@@ -602,9 +602,9 @@ export function usage() {
     '  {"op":"close"}',
     "",
     "Optional environment:",
-    "  LOCALBRIDGE_TEST_MCP_URL",
-    "  LOCALBRIDGE_TEST_MCP_TIMEOUT_MS",
-    "  LOCALBRIDGE_TEST_MCP_HEADERS (JSON object; values are never printed)",
+    "  GEMINIBRIDGE_TEST_MCP_URL",
+    "  GEMINIBRIDGE_TEST_MCP_TIMEOUT_MS",
+    "  GEMINIBRIDGE_TEST_MCP_HEADERS (JSON object; values are never printed)",
   ].join("\n");
 }
 

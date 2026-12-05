@@ -146,7 +146,7 @@ impl SingleInstanceGuard {
         let wake = self.wake_handle;
         let stop = self.stop_handle;
         let thread = thread::Builder::new()
-            .name("localbridge-single-instance-wake".to_owned())
+            .name("geminibridge-single-instance-wake".to_owned())
             .spawn(move || {
                 let handles = [wake as HANDLE, stop as HANDLE];
                 loop {

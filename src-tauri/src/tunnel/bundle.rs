@@ -61,7 +61,7 @@ mod tests {
             .expect("clock after epoch")
             .as_nanos();
         std::env::temp_dir().join(format!(
-            "localbridge-lb008-{label}-{}-{nonce}",
+            "geminibridge-lb008-{label}-{}-{nonce}",
             std::process::id()
         ))
     }

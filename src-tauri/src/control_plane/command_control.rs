@@ -379,7 +379,7 @@ mod tests {
     #[test]
     fn terminal_observation_is_committed_by_control_plane_owner() {
         let root = std::env::temp_dir().join(format!(
-            "localbridge-command-control-{}-{}",
+            "geminibridge-command-control-{}-{}",
             std::process::id(),
             unix_time_ms()
         ));
@@ -438,7 +438,7 @@ mod tests {
     #[test]
     fn kill_timeout_preserves_intent_until_poll_observes_one_cancelled_terminal() {
         let root = std::env::temp_dir().join(format!(
-            "localbridge-command-control-timeout-{}-{}",
+            "geminibridge-command-control-timeout-{}-{}",
             std::process::id(),
             unix_time_ms()
         ));
@@ -509,7 +509,7 @@ mod tests {
     #[test]
     fn accepted_kill_without_terminal_observation_returns_timeout_not_running() {
         let root = std::env::temp_dir().join(format!(
-            "localbridge-command-control-running-kill-{}-{}",
+            "geminibridge-command-control-running-kill-{}-{}",
             std::process::id(),
             unix_time_ms()
         ));
@@ -565,7 +565,7 @@ mod tests {
     #[test]
     fn accepted_cancellation_wins_when_the_runtime_session_disappears_before_poll() {
         let root = std::env::temp_dir().join(format!(
-            "localbridge-command-control-disappeared-{}-{}",
+            "geminibridge-command-control-disappeared-{}-{}",
             std::process::id(),
             unix_time_ms()
         ));

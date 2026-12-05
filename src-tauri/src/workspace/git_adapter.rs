@@ -1284,7 +1284,7 @@ mod tests {
             .unwrap()
             .as_nanos();
         let root = std::env::temp_dir().join(format!(
-            "localbridge-schema28-blame-{}-{nonce}",
+            "geminibridge-schema28-blame-{}-{nonce}",
             std::process::id()
         ));
         fs::create_dir_all(&root).unwrap();
@@ -1350,7 +1350,7 @@ mod tests {
         let root = temp_repo();
         git(&root, &["init"]);
         git(&root, &["config", "user.email", "schema28@example.invalid"]);
-        git(&root, &["config", "user.name", "LocalBridge Schema28"]);
+        git(&root, &["config", "user.name", "GeminiBridge Schema28"]);
         git(&root, &["config", "core.autocrlf", "false"]);
         fs::write(
             root.join("blame.txt"),
@@ -1426,7 +1426,7 @@ mod tests {
         let root = temp_repo();
         git(&root, &["init"]);
         git(&root, &["config", "user.email", "unicode@example.invalid"]);
-        git(&root, &["config", "user.name", "LocalBridge Unicode"]);
+        git(&root, &["config", "user.name", "GeminiBridge Unicode"]);
         git(&root, &["config", "core.autocrlf", "false"]);
         fs::write(root.join("B.txt"), b"before\n").unwrap();
         fs::write(root.join("中文.txt"), b"delete me\n").unwrap();
@@ -1477,7 +1477,7 @@ mod tests {
         let root = temp_repo();
         git(&root, &["init"]);
         git(&root, &["config", "user.email", "status@example.invalid"]);
-        git(&root, &["config", "user.name", "LocalBridge Status"]);
+        git(&root, &["config", "user.name", "GeminiBridge Status"]);
         git(&root, &["config", "core.autocrlf", "false"]);
         let original = "测试 old.txt";
         let renamed = "重命名 new.txt";

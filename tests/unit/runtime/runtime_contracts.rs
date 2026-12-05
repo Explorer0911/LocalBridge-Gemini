@@ -2,7 +2,7 @@
 
 use std::time::{Duration, SystemTime};
 
-use localbridge_lib::runtime::{
+use webridge_lib::runtime::{
     ProcessGeneration, ProcessSnapshot, SnapshotDisposition, classify_persisted_snapshot,
 };
 

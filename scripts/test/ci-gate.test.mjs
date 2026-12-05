@@ -58,7 +58,7 @@ test("targeted local diagnosis reuses the declared gate instead of copying comma
 test("a running desktop binary can use the same Rust gate with an isolated target directory", () => {
   assert.deepEqual(cargoCommand(["test"], {}).args, ["+1.85.0", "test"]);
   assert.deepEqual(
-    cargoCommand(["test"], { LOCALBRIDGE_CARGO_TARGET_DIR: "src-tauri/target/local-gate" }).args,
+    cargoCommand(["test"], { GEMINIBRIDGE_CARGO_TARGET_DIR: "src-tauri/target/local-gate" }).args,
     ["+1.85.0", "test", "--target-dir", "src-tauri/target/local-gate"],
   );
 });

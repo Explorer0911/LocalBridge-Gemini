@@ -47,7 +47,7 @@ export function runStage(stage, options = {}) {
   const root = options.root ?? repositoryRoot;
   const started = Date.now();
   const { executable, args } = executableFor(stage.program, stage.args);
-  process.stdout.write(`\n[localbridge-test] START ${stage.id}: ${stage.label}\n`);
+  process.stdout.write(`\n[geminibridge-test] START ${stage.id}: ${stage.label}\n`);
   const result = spawnSync(executable, args, {
     cwd: stage.cwd ? resolve(root, stage.cwd) : root,
     env: { ...process.env, ...stage.env },
@@ -58,10 +58,10 @@ export function runStage(stage, options = {}) {
   const elapsedSeconds = ((Date.now() - started) / 1000).toFixed(1);
   if (result.status !== 0) {
     throw new Error(
-      `[localbridge-test] FAIL ${stage.id} after ${elapsedSeconds}s (exit ${result.status ?? "start failure"})${result.error ? `: ${result.error.message}` : ""}`,
+      `[geminibridge-test] FAIL ${stage.id} after ${elapsedSeconds}s (exit ${result.status ?? "start failure"})${result.error ? `: ${result.error.message}` : ""}`,
     );
   }
-  process.stdout.write(`[localbridge-test] PASS ${stage.id} (${elapsedSeconds}s)\n`);
+  process.stdout.write(`[geminibridge-test] PASS ${stage.id} (${elapsedSeconds}s)\n`);
 }
 
 export function runStages(stages, options = {}) {
@@ -69,6 +69,6 @@ export function runStages(stages, options = {}) {
   const started = Date.now();
   for (const stage of selected) runStage(stage, options);
   process.stdout.write(
-    `\n[localbridge-test] COMPLETE ${selected.length} stages (${((Date.now() - started) / 1000).toFixed(1)}s)\n`,
+    `\n[geminibridge-test] COMPLETE ${selected.length} stages (${((Date.now() - started) / 1000).toFixed(1)}s)\n`,
   );
 }

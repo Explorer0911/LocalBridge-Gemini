@@ -745,7 +745,7 @@ impl DesktopLifecycle {
         let monitor_privilege = privilege.clone();
         let (shutdown_tx, shutdown_rx) = mpsc::channel();
         let watchdog_thread = thread::Builder::new()
-            .name("localbridge-runtime-watchdog".into())
+            .name("geminibridge-runtime-watchdog".into())
             .spawn(move || {
                 loop {
                     let has_active_runtime = monitor_runtime
@@ -1518,7 +1518,7 @@ impl DesktopBackendHandle {
         let configured_workspace = config.workspace.clone();
         self.publish_starting_if_current(generation, configured_workspace.clone());
         let spawn = thread::Builder::new()
-            .name("localbridge-desktop-start".into())
+            .name("geminibridge-desktop-start".into())
             .spawn(move || {
                 let _operation = backend
                     .runtime_operation
@@ -1652,7 +1652,7 @@ impl DesktopBackendHandle {
     ) -> std::io::Result<JoinHandle<()>> {
         let backend = self.clone();
         thread::Builder::new()
-            .name("localbridge-desktop-shutdown".into())
+            .name("geminibridge-desktop-shutdown".into())
             .spawn(move || after_shutdown(backend.shutdown()))
     }
 }

@@ -1,6 +1,6 @@
 # Gemini Web Bridge · 独立 Windows 便携版
 
-基于 [LocalBridge](https://github.com/zephyr7030/LocalBridge) 的 MIT 源码，保留本机权限解析与 Windows 文件防护。不安装、不依赖原版 LocalBridge，也不使用 OpenAI 隧道。新版与原版和上一版 Gemini 预览程序使用不同进程、缓存、设置、凭据和单实例锁。退出新版不影响其他实例。
+基于 [WeBridge](https://github.com/zephyr7030/WeBridge) 的 MIT 源码，保留本机权限解析与 Windows 文件防护。不安装、不依赖原版 WeBridge，也不使用 OpenAI 隧道。新版与原版和上一版 Gemini 预览程序使用不同进程、缓存、设置、凭据和单实例锁。退出新版不影响其他实例。
 
 ## 网页桥接（开箱即用）
 
@@ -19,7 +19,7 @@
 
 ## 内置 Tailscale Funnel
 
-默认节点名称是 `gemini-bridge`。首次启动选择「打开浏览器登录 Tailscale」，将这个独立节点加入你的 Tailnet。窗口会显示实际分配的 `.ts.net` 地址。Tailnet 需启用 MagicDNS、HTTPS，以及适用于该节点的 `funnel` 策略属性。内置模式不依赖系统 Tailscale 客户端或后台服务。
+默认节点名称是 `webridge`。首次启动选择「打开浏览器登录 Tailscale」，将这个独立节点加入你的 Tailnet。窗口会显示实际分配的 `.ts.net` 地址。Tailnet 需启用 MagicDNS、HTTPS，以及适用于该节点的 `funnel` 策略属性。内置模式不依赖系统 Tailscale 客户端或后台服务。
 
 可选的 Auth Key 只用于当前启动，通过辅助进程环境变量传递。后续启动从 `%LOCALAPPDATA%\com.geminiwebbridge.desktop\tsnet-state` 恢复节点身份。换号时用「重置 Tailscale 登录」，完成后重新登录。旧节点的 Tailnet 后台记录可在 Tailscale 管理界面移除。保留现有节点或旧域名时，可改选「系统 Tailscale」。
 

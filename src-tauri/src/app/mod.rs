@@ -10,7 +10,7 @@ mod update;
 
 #[cfg(windows)]
 pub use autostart::{
-    AutostartError, AutostartManager, CURRENT_USER_RUN_KEY, LOCALBRIDGE_RUN_VALUE,
+    AutostartError, AutostartManager, CURRENT_USER_RUN_KEY, GEMINIBRIDGE_RUN_VALUE,
 };
 pub use background::{
     BackgroundRecoveryAction, DesktopBackendHandle, DesktopExitError, DesktopLifecycle,

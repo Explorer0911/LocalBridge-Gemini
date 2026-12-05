@@ -41,7 +41,7 @@ assert.equal(scanTextForSensitive("path=C:\\Users\\alice\\Desktop\\dump.txt", "f
 const fixture = resolve("release-artifacts/preflight/lb018pre-package-fixture");
 await rm(fixture, { recursive: true, force: true });
 await mkdir(fixture, { recursive: true });
-await writeFile(resolve(fixture, "LocalBridge.exe"), "synthetic binary placeholder");
+await writeFile(resolve(fixture, "WeBridge.exe"), "synthetic binary placeholder");
 assert.equal((await auditPackageRoot(fixture)).ok, true);
 await writeFile(resolve(fixture, "PR_CONTRACTS.json"), "{}");
 assert.equal((await auditPackageRoot(fixture)).ok, false);

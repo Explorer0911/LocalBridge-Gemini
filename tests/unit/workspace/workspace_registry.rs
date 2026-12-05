@@ -1,6 +1,6 @@
 #![cfg(windows)]
 
-use localbridge_lib::workspace::{
+use webridge_lib::workspace::{
     WorkspaceId, WorkspacePersistence, WorkspaceRegistryError, WorkspaceValidator,
 };
 use std::fs;
@@ -14,7 +14,7 @@ struct TempWorkspace(PathBuf);
 impl TempWorkspace {
     fn new(label: &str) -> Self {
         let path = std::env::temp_dir().join(format!(
-            "localbridge-lb003-workspace-{label}-{}-{}",
+            "webridge-lb003-workspace-{label}-{}-{}",
             std::process::id(),
             SEQ.fetch_add(1, Ordering::Relaxed)
         ));

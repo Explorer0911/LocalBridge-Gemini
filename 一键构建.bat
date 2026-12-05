@@ -18,7 +18,7 @@ goto parse_args
 :args_done
 
 echo ============================================================
-echo   Gemini Web Bridge - One-Click Build
+echo   WeBridge - One-Click Build
 echo   Dir: %PROJECT_DIR%
 echo ============================================================
 
@@ -94,7 +94,7 @@ echo.
 echo ============================================================
 echo   [SUCCESS] Build pipeline finished.
 if "%SKIP_BUILD_EXE%"=="0" (
-  echo   Portable EXE: %PROJECT_DIR%\..\Portable\GeminiWebBridge.exe
+  echo   Portable EXE: %PROJECT_DIR%\..\Portable\WeBridge.exe
 )
 echo ============================================================
 if not defined NO_PAUSE pause

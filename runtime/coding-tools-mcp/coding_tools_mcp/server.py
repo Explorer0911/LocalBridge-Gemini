@@ -2246,11 +2246,11 @@ class Runtime:
         requested_env = args.get("env", {})
         output_encoding = "utf-8"
         if isinstance(requested_env, dict):
-            candidate = str(requested_env.get("LOCALBRIDGE_OUTPUT_ENCODING", "utf-8"))
+            candidate = str(requested_env.get("GEMINIBRIDGE_OUTPUT_ENCODING", "utf-8"))
             if candidate in {"utf-8", "windows_oem", "windows_acp"}:
                 output_encoding = candidate
         env = self._command_env(requested_env)
-        env.pop("LOCALBRIDGE_OUTPUT_ENCODING", None)
+        env.pop("GEMINIBRIDGE_OUTPUT_ENCODING", None)
         start = time.time()
         deadline = start + (timeout_ms / 1000.0)
         landlock_fd: int | None = None

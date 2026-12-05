@@ -309,7 +309,7 @@ impl FacadeDenied {
             | DenyReason::IndirectControlPlane
             | DenyReason::IndirectUnknownCapability => (
                 FacadeErrorCode::PolicyDenied,
-                "请求被 LocalBridge 权限策略拒绝",
+                "请求被 GeminiBridge 权限策略拒绝",
                 false,
             ),
         };
@@ -723,7 +723,7 @@ fn schema_accepts_type(schema: &Value, expected: &str) -> bool {
 fn runtime_capability_mismatch() -> FacadeError {
     FacadeError::new(
         FacadeErrorCode::RuntimeCapabilityMismatch,
-        "编码运行时能力与 LocalBridge facade 不兼容",
+        "编码运行时能力与 GeminiBridge facade 不兼容",
         false,
     )
 }
@@ -1572,7 +1572,7 @@ impl WorkspaceRuntimeAdapter for CodingToolsRuntimeAdapter {
                 target.insert(key.clone(), value.clone());
             }
         }
-        Ok(stable_success(data, "LocalBridge workspace context ready"))
+        Ok(stable_success(data, "GeminiBridge workspace context ready"))
     }
 
     fn live_runtime_health(&mut self) -> Result<CodingRuntimeHealth, FacadeError> {
@@ -1808,7 +1808,7 @@ impl WorkspaceRuntimeAdapter for CodingToolsRuntimeAdapter {
                 "verbosity":"full",
                 "env":{
                     "COMSPEC":invocation.comspec.to_string_lossy(),
-                    "LOCALBRIDGE_OUTPUT_ENCODING":invocation.output_encoding,
+                    "GEMINIBRIDGE_OUTPUT_ENCODING":invocation.output_encoding,
                     "PATH":self.toolbox.child_path(),
                     "NoDefaultCurrentDirectoryInExePath":"1"
                 }
@@ -3707,12 +3707,12 @@ impl<A: WorkspaceRuntimeAdapter> AgentFacade<A> {
             "document_workflow" => self.document_workflow(arguments, request_id),
             "view_image" => self.view_image(arguments, request_id),
             "task_control" => Ok(stable_success(
-                json!({"delegated_to":"localbridge_server_task_controller"}),
+                json!({"delegated_to":"geminibridge_server_task_controller"}),
                 "Task control delegated",
             )),
             _ => Err(FacadeError::new(
                 FacadeErrorCode::CapabilityDenied,
-                "未知 LocalBridge public tool",
+                "未知 GeminiBridge public tool",
                 false,
             )),
         }
@@ -3829,7 +3829,7 @@ impl<A: WorkspaceRuntimeAdapter> AgentFacade<A> {
                 Some(DenyReason::ControlPlane | DenyReason::IndirectControlPlane) => (
                     "permanently_denied",
                     "control_plane",
-                    "LocalBridge control-plane 不允许由 MCP/AI 修改",
+                    "GeminiBridge control-plane 不允许由 MCP/AI 修改",
                 ),
                 Some(DenyReason::NetworkRouteNotAvailable) => (
                     "permanently_denied",
@@ -6679,7 +6679,7 @@ mod schema43_filesystem_facade_tests {
             .unwrap_or_default()
             .as_nanos();
         let root = std::env::temp_dir().join(format!(
-            "localbridge-schema43-facade-{label}-{}-{nonce}",
+            "geminibridge-schema43-facade-{label}-{}-{nonce}",
             std::process::id()
         ));
         std::fs::create_dir_all(&root).unwrap();
@@ -6997,7 +6997,7 @@ mod schema43_filesystem_facade_tests {
 fn invalid_argument() -> FacadeError {
     FacadeError::new(
         FacadeErrorCode::InvalidArgument,
-        "LocalBridge 工具参数无效",
+        "GeminiBridge 工具参数无效",
         false,
     )
 }
@@ -7277,7 +7277,7 @@ fn normalize_private_error(raw: &Value) -> FacadeError {
     } else {
         FacadeErrorCode::ProcessFailed
     };
-    FacadeError::new(public, "LocalBridge 工具执行失败", false)
+    FacadeError::new(public, "GeminiBridge 工具执行失败", false)
 }
 
 fn normalize_git_error(raw: &Value) -> FacadeError {
@@ -7999,7 +7999,7 @@ mod tests {
             .unwrap()
             .as_nanos();
         let workspace = std::env::temp_dir().join(format!(
-            "localbridge-lb012-toolbox-{}-{nonce}",
+            "geminibridge-lb012-toolbox-{}-{nonce}",
             std::process::id()
         ));
         std::fs::create_dir_all(&workspace).unwrap();
@@ -8110,7 +8110,7 @@ mod tests {
             .unwrap_or_default()
             .as_nanos();
         ExecutionRegistry::open_at(std::env::temp_dir().join(format!(
-            "localbridge-facade-task-state-{label}-{}-{nonce}.json",
+            "geminibridge-facade-task-state-{label}-{}-{nonce}.json",
             std::process::id()
         )))
         .unwrap()
@@ -9628,7 +9628,7 @@ mod tests {
     }
 
     #[test]
-    fn registry_is_exactly_eight_localbridge_owned_tools() {
+    fn registry_is_exactly_eight_geminibridge_owned_tools() {
         let registry = ToolRegistry;
         assert_eq!(registry.version(), 1);
         let tools = registry.core_tools();
@@ -10798,7 +10798,7 @@ mod tests {
             .unwrap_or_default()
             .as_nanos();
         let root = std::env::temp_dir().join(format!(
-            "LocalBridge Workspace Identity Alias Probe {} {nonce}",
+            "GeminiBridge Workspace Identity Alias Probe {} {nonce}",
             std::process::id()
         ));
         let other = root.with_extension("other");

@@ -60,7 +60,7 @@ impl ReleaseSource for GitHubReleaseSource {
             .header("X-GitHub-Api-Version", "2022-11-28")
             .header(
                 "User-Agent",
-                concat!("LocalBridge/", env!("CARGO_PKG_VERSION")),
+                concat!("GeminiBridge/", env!("CARGO_PKG_VERSION")),
             )
             .call()
             .map_err(UpdateFetchError::from_transport)?;
@@ -182,7 +182,7 @@ impl UpdateChecker {
             .ok_or(UpdateStartError::SourceUnavailable)?;
         let source = Arc::clone(&self.source);
         thread::Builder::new()
-            .name("localbridge-update-check".into())
+            .name("geminibridge-update-check".into())
             .spawn(move || {
                 for attempt in 1..=UPDATE_CHECK_MAX_ATTEMPTS {
                     if attempt > 1 {

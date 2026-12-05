@@ -124,7 +124,7 @@ impl WorkspaceRegistry {
         self.entries.iter().find(|entry| &entry.workspace_id == id)
     }
 
-    /// Removes LocalBridge metadata only. This operation never touches the filesystem.
+    /// Removes GeminiBridge metadata only. This operation never touches the filesystem.
     pub fn remove(&mut self, id: &WorkspaceId) -> Option<WorkspaceEntry> {
         let index = self
             .entries

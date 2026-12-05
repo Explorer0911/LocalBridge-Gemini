@@ -406,7 +406,7 @@ fn production_temp_workspace() -> PathBuf {
         .expect("clock after epoch")
         .as_nanos();
     let path = std::env::temp_dir().join(format!(
-        "localbridge-lb009-production-{}-{nonce}",
+        "webridge-lb009-production-{}-{nonce}",
         std::process::id()
     ));
     fs::create_dir_all(&path).unwrap();

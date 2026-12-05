@@ -99,7 +99,7 @@ export function WebBridgeSettingsModal({
   const [staticName, setStaticName] = useState("Gemini Developer Mode");
   const [staticRedirect, setStaticRedirect] = useState("");
 
-  const channelLabel = page === "web" ? "Web 桥接" : "AI Studio 本机直连";
+  const channelLabel = page === "web" ? "Web 桥接" : page === "aistudio" ? "AI Studio 本机直连" : "DeepSeek Web 本机直连";
   const nodeHostname = tailscaleHostname.trim().toLowerCase();
 
   return (

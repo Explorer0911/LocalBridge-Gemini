@@ -10,11 +10,11 @@ import tempfile
 from zipfile import ZipFile, ZIP_DEFLATED
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from generate_gemini_icons import ensure_icons
+from generate_webridge_icons import ensure_icons
 
 root = Path(__file__).resolve().parents[2]
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("--output", type=Path, default=root.parent / "Portable/GeminiWebBridge.exe")
+parser.add_argument("--output", type=Path, default=root.parent / "Portable/WeBridge.exe")
 output = parser.parse_args().output.resolve()
 ensure_icons(root / "assets" / "icons", force=False)
 tauri = root / "src-tauri"
@@ -30,7 +30,7 @@ dest.mkdir(parents=True, exist_ok=True)
 with tempfile.TemporaryDirectory(dir=dest) as tmp:
     archive = Path(tmp) / "payload.zip"
     with ZipFile(archive, "w", ZIP_DEFLATED, compresslevel=6) as zipfile:
-        zipfile.write(release / "localbridge.exe", "GeminiWebBridge.exe")
+        zipfile.write(release / "webridge.exe", "WeBridge.exe")
         for src, target in resources.items():
             path = tauri / src
             if path.is_dir():
@@ -45,7 +45,7 @@ with tempfile.TemporaryDirectory(dir=dest) as tmp:
         names = payload.namelist()
         if len(names) != len(set(names)):
             raise RuntimeError("Duplicate paths in portable payload")
-        for required in ("GeminiWebBridge.exe", "localbridge-privileged-broker.exe",
+        for required in ("WeBridge.exe", "webridge-privileged-broker.exe",
                          "runtime/tailscale-funnel/tsnet-funnel.exe",
                          "runtime/tailscale-funnel/THIRD-PARTY-LICENSES.txt"):
             if payload.getinfo(required).file_size <= 0:
@@ -54,11 +54,11 @@ with tempfile.TemporaryDirectory(dir=dest) as tmp:
         if invalid is not None:
             raise RuntimeError(f"Portable ZIP CRC verification failed: {invalid}")
     print("PORTABLE_PAYLOAD_VERIFY=PASS", flush=True)
-    exe = Path(tmp) / "GeminiWebBridge.exe"
+    exe = Path(tmp) / "WeBridge.exe"
     compiler = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
     subprocess.run([str(compiler), "/nologo", "/target:winexe", "/platform:x64", "/optimize+",
                     "/reference:System.IO.Compression.dll", "/reference:System.IO.Compression.FileSystem.dll",
-                    "/reference:System.Windows.Forms.dll", f"/win32icon:{root / 'assets/icons/gemini-web-bridge.ico'}",
+                    "/reference:System.Windows.Forms.dll", f"/win32icon:{root / 'assets/icons/webridge.ico'}",
                     f"/resource:{archive},payload.zip", f"/out:{exe}", str(Path(__file__).with_name("Launcher.cs"))],
                    check=True)
     # Copy into the delivery directory so Windows inherits its ACL instead of

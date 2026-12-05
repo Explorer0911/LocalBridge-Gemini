@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "GeminiBridge",
+  "productName": "WeBridge",
   "version": "0.1.5",
-  "identifier": "com.geminibridge.desktop",
+  "identifier": "com.webridge.desktop",
   "build": {
     "beforeDevCommand": "node scripts/build-tsnet-funnel.mjs --dev && npm run dev",
     "beforeBuildCommand": "node scripts/prepare-lb018-resources.mjs && npm run build",
@@ -18,7 +18,7 @@
   "bundle": {
     "active": true,
     "targets": ["nsis"],
-    "icon": ["../assets/icons/gemini-web-bridge.ico"],
+    "icon": ["../assets/icons/webridge.ico"],
     "externalBin": [],
     "resources": {
       "../runtime/python/": "runtime/python/",
@@ -26,7 +26,7 @@
       "../runtime/tunnel-client/": "runtime/tunnel-client/",
       "target/tsnet-bundle/": "runtime/tailscale-funnel/",
       "target/toolbox-stage/": "runtime/toolbox/",
-      "target/release-stage/localbridge-privileged-broker.exe": "localbridge-privileged-broker.exe",
+      "target/release-stage/webridge-privileged-broker.exe": "webridge-privileged-broker.exe",
       "../runtime-manifest.toml": "runtime-manifest.toml",
       "../runtime-policy.toml": "runtime-policy.toml",
       "../LICENSE": "LICENSE",

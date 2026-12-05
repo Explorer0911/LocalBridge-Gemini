@@ -1,7 +1,7 @@
 schema_version = 3
 
 [product]
-codename = "LocalBridge"
+codename = "GeminiBridge"
 target = "windows-x86_64"
 release = "0.1.5"
 
@@ -41,8 +41,8 @@ executable = "runtime/tunnel-client/tunnel-client.exe"
 executable_sha256 = "7d3c7d492ce84b52835e11865a835a8a5bcd4a669dee84e169aa11b314dc952a"
 license = "runtime/tunnel-client/LICENSE"
 license_sha256 = "f4c1d7ba32ef5bcf5cf03e2eefec5825ebafedf50fa330a36700a49c605c1ef4"
-api_key_reference = "env:LOCALBRIDGE_RUNTIME_API_KEY"
-api_key_injection = "child_environment:LOCALBRIDGE_RUNTIME_API_KEY"
+api_key_reference = "env:GEMINIBRIDGE_RUNTIME_API_KEY"
+api_key_injection = "child_environment:GEMINIBRIDGE_RUNTIME_API_KEY"
 tunnel_id_injection = "child_environment:CONTROL_PLANE_TUNNEL_ID"
 production_control_plane = "https://api.openai.com"
 health_bind = "127.0.0.1:0"

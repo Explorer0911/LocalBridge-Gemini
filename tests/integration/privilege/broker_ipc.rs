@@ -9,15 +9,15 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use localbridge_lib::control_plane::convergence::{
+use webridge_lib::control_plane::convergence::{
     DesiredState, DesiredStateOwner, DesiredWorkspace, ServiceIntent,
 };
-use localbridge_lib::execution::CapabilityPolicy;
-use localbridge_lib::mcp::{
+use webridge_lib::execution::CapabilityPolicy;
+use webridge_lib::mcp::{
     CodingToolsPermissionMode, CodingToolsRuntime, CodingToolsRuntimeConfig, InternalBearer,
     PolicyEnforcementRuntime,
 };
-use localbridge_lib::privilege::{
+use webridge_lib::privilege::{
     AdministratorFilesystemAction, AdministratorFilesystemErrorCode, AdministratorFilesystemSortBy,
     AdministratorFilesystemSortOrder, AdministratorFilesystemSpec, BROKER_PROTOCOL_VERSION,
     BrokerClientSession, BrokerReady, BrokerRejectCode, BrokerRequest, BrokerRequestEnvelope,
@@ -26,14 +26,14 @@ use localbridge_lib::privilege::{
     PrivilegedExecution, PrivilegedFilesystemAction, PrivilegedFilesystemSpec, ServerHello,
     decode_frame, encode_frame, random_session_nonce,
 };
-use localbridge_lib::state::{PermissionMode, PrivilegeState};
-use localbridge_lib::workspace::WorkspaceValidator;
+use webridge_lib::state::{PermissionMode, PrivilegeState};
+use webridge_lib::workspace::WorkspaceValidator;
 use serde_json::{Value, json};
 
 #[path = "../../support/control_plane.rs"]
 mod control_plane_support;
 
-const BROKER_EXE: &str = env!("CARGO_BIN_EXE_localbridge-privileged-broker");
+const BROKER_EXE: &str = env!("CARGO_BIN_EXE_webridge-privileged-broker");
 
 #[test]
 fn actual_separate_broker_binary_handshakes_pings_and_gracefully_shuts_down() {
@@ -213,7 +213,7 @@ fn actual_broker_rejects_replay_and_stale_generation_before_dispatch() {
 }
 
 #[test]
-fn broker_does_not_outlive_localbridge_pipe_session() {
+fn broker_does_not_outlive_webridge_pipe_session() {
     let server = NamedPipeServer::create().unwrap();
     let generation = 31u64;
     let mut child = spawn_broker(&server, generation);
@@ -227,7 +227,7 @@ fn broker_does_not_outlive_localbridge_pipe_session() {
         }
         assert!(
             Instant::now() < deadline,
-            "broker outlived disconnected LocalBridge session"
+            "broker outlived disconnected WeBridge session"
         );
         thread::sleep(Duration::from_millis(20));
     }
@@ -337,7 +337,7 @@ fn actual_broker_structured_filesystem_roundtrips_outside_workspace_without_shel
         .unwrap()
         .as_nanos();
     let root = std::env::temp_dir().join(format!(
-        "localbridge-lb012-broker-fs-{}-{nonce}",
+        "webridge-lb012-broker-fs-{}-{nonce}",
         std::process::id()
     ));
     let source = root.join("source.bin");
@@ -458,7 +458,7 @@ fn schema49_actual_broker_structured_filesystem_covers_all_twelve_actions() {
     let stat = session.structured_filesystem(stat).unwrap().unwrap();
     assert!(matches!(
         stat,
-        localbridge_lib::privilege::AdministratorFilesystemResult::Stat { size: 5, .. }
+        webridge_lib::privilege::AdministratorFilesystemResult::Stat { size: 5, .. }
     ));
 
     let mut read = schema43_admin_fs_spec(AdministratorFilesystemAction::Read);
@@ -466,7 +466,7 @@ fn schema49_actual_broker_structured_filesystem_covers_all_twelve_actions() {
     let read = session.structured_filesystem(read).unwrap().unwrap();
     assert!(matches!(
         read,
-        localbridge_lib::privilege::AdministratorFilesystemResult::Read { ref content, .. }
+        webridge_lib::privilege::AdministratorFilesystemResult::Read { ref content, .. }
             if content == "hello"
     ));
 
@@ -474,7 +474,7 @@ fn schema49_actual_broker_structured_filesystem_covers_all_twelve_actions() {
     hash.path = Some(source.to_string_lossy().into_owned());
     let hash = session.structured_filesystem(hash).unwrap().unwrap();
     let source_sha256 = match hash {
-        localbridge_lib::privilege::AdministratorFilesystemResult::Hash { sha256, .. } => {
+        webridge_lib::privilege::AdministratorFilesystemResult::Hash { sha256, .. } => {
             assert_eq!(
                 sha256,
                 "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
@@ -489,7 +489,7 @@ fn schema49_actual_broker_structured_filesystem_covers_all_twelve_actions() {
     let list = session.structured_filesystem(list).unwrap().unwrap();
     assert!(matches!(
         list,
-        localbridge_lib::privilege::AdministratorFilesystemResult::Entries { ref entries, .. }
+        webridge_lib::privilege::AdministratorFilesystemResult::Entries { ref entries, .. }
             if entries.iter().any(|entry| entry.path.ends_with("source.txt"))
     ));
 
@@ -500,7 +500,7 @@ fn schema49_actual_broker_structured_filesystem_covers_all_twelve_actions() {
     let search = session.structured_filesystem(search).unwrap().unwrap();
     assert!(matches!(
         search,
-        localbridge_lib::privilege::AdministratorFilesystemResult::Entries { ref entries, .. }
+        webridge_lib::privilege::AdministratorFilesystemResult::Entries { ref entries, .. }
             if entries.iter().any(|entry| entry.path.ends_with("source.txt"))
     ));
 
@@ -511,7 +511,7 @@ fn schema49_actual_broker_structured_filesystem_covers_all_twelve_actions() {
     replace.new = Some("HELLO".into());
     let replace = session.structured_filesystem(replace).unwrap().unwrap();
     let replaced_sha256 = match replace {
-        localbridge_lib::privilege::AdministratorFilesystemResult::Edit {
+        webridge_lib::privilege::AdministratorFilesystemResult::Edit {
             sha256: Some(sha256),
             ..
         } => sha256,
@@ -530,7 +530,7 @@ fn schema49_actual_broker_structured_filesystem_covers_all_twelve_actions() {
         .unwrap();
     assert!(matches!(
         content_search,
-        localbridge_lib::privilege::AdministratorFilesystemResult::ContentMatches { ref matches, .. }
+        webridge_lib::privilege::AdministratorFilesystemResult::ContentMatches { ref matches, .. }
             if matches.iter().any(|item| item.path.ends_with("source.txt") && item.line == 1)
     ));
 
@@ -547,7 +547,7 @@ fn schema49_actual_broker_structured_filesystem_covers_all_twelve_actions() {
     let patch = session.structured_filesystem(patch).unwrap().unwrap();
     assert!(matches!(
         patch,
-        localbridge_lib::privilege::AdministratorFilesystemResult::Edit { ref affected_files, .. }
+        webridge_lib::privilege::AdministratorFilesystemResult::Edit { ref affected_files, .. }
             if affected_files == &["source.txt"]
     ));
     assert_eq!(fs::read(&source).unwrap(), b"patched");
@@ -760,7 +760,7 @@ fn live_uac_mcp_elevated_exec_uses_administrator_token_and_revokes_catalog() {
         .unwrap()
         .as_nanos();
     let workspace = std::env::temp_dir().join(format!(
-        "localbridge-lb012-live-uac-{}-{nonce}",
+        "webridge-lb012-live-uac-{}-{nonce}",
         std::process::id()
     ));
     fs::create_dir_all(&workspace).unwrap();
@@ -769,7 +769,7 @@ fn live_uac_mcp_elevated_exec_uses_administrator_token_and_revokes_catalog() {
     let sibling_broker = current_exe
         .parent()
         .unwrap()
-        .join("localbridge-privileged-broker.exe");
+        .join("webridge-privileged-broker.exe");
     fs::copy(BROKER_EXE, &sibling_broker).unwrap();
 
     let controller = PrivilegeController::new();

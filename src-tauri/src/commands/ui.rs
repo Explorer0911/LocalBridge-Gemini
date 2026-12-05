@@ -579,7 +579,7 @@ fn reconcile_explicit_permission(lifecycle: &DesktopLifecycle) -> UiResult<()> {
     })?;
     let broker = executable
         .parent()
-        .map(|parent| parent.join("localbridge-privileged-broker.exe"))
+        .map(|parent| parent.join("geminibridge-privileged-broker.exe"))
         .ok_or_else(|| {
             OperationError::new(
                 "Authority.BrokerUnavailable",

@@ -1,6 +1,6 @@
 # Contributing to Gemini Web Bridge
 
-欢迎通过 GitHub Issue 或 Pull Request 参与 LocalBridge-Gemini 开发。
+欢迎通过 GitHub Issue 或 Pull Request 参与 WeBridge-Gemini 开发。
 
 ## 开发环境
 

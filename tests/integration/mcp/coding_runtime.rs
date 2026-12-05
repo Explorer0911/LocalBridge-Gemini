@@ -6,12 +6,12 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use localbridge_lib::execution::{CapabilityPolicy, DenyReason};
-use localbridge_lib::mcp::{
+use webridge_lib::execution::{CapabilityPolicy, DenyReason};
+use webridge_lib::mcp::{
     CodingToolsPermissionMode, CodingToolsRuntime, CodingToolsRuntimeConfig,
     CodingToolsRuntimeError, GuardError, InternalBearer, McpGuard, ToolCallRequest,
 };
-use localbridge_lib::state::{CurrentTaskStatus, PermissionMode};
+use webridge_lib::state::{CurrentTaskStatus, PermissionMode};
 use serde_json::json;
 use windows_sys::Win32::Foundation::CloseHandle;
 use windows_sys::Win32::System::Threading::{
@@ -33,7 +33,7 @@ fn unique_temp_dir(label: &str) -> PathBuf {
         .expect("system time after epoch")
         .as_nanos();
     std::env::temp_dir().join(format!(
-        "localbridge-lb006-{label}-{}-{nonce}",
+        "webridge-lb006-{label}-{}-{nonce}",
         std::process::id()
     ))
 }
@@ -417,7 +417,7 @@ fn guarded_git_call(
             ToolCallRequest::new(name, arguments),
             |status| states.push(status),
         )
-        .expect("Git tool must pass LocalBridge policy and return a tool result");
+        .expect("Git tool must pass WeBridge policy and return a tool result");
     assert!(
         matches!(states.first(), Some(CurrentTaskStatus::Active(_))),
         "real Git call must project Running before execution: {name}"
@@ -444,15 +444,15 @@ fn cleanup_nested_git_workspace(path: &Path) {
 fn dedicated_git_tools_share_nested_repository_resolution_behind_policy() {
     let root = repo_root();
     let workspace = unique_temp_dir("nested-git-parent");
-    let repository = workspace.join("LocalBridge");
+    let repository = workspace.join("WeBridge");
     fs::create_dir_all(repository.join("src")).expect("create nested repository directories");
     fs::create_dir_all(workspace.join("non-git")).expect("create non-git directory");
 
     git_fixture(&repository, &["init"]);
-    git_fixture(&repository, &["config", "user.name", "LocalBridge Test"]);
+    git_fixture(&repository, &["config", "user.name", "WeBridge Test"]);
     git_fixture(
         &repository,
-        &["config", "user.email", "localbridge-test@example.invalid"],
+        &["config", "user.email", "webridge-test@example.invalid"],
     );
     fs::write(repository.join("package.json"), b"{\"name\":\"before\"}\n").unwrap();
     fs::write(repository.join("src").join("probe.txt"), b"nested repo\n").unwrap();
@@ -473,11 +473,11 @@ fn dedicated_git_tools_share_nested_repository_resolution_behind_policy() {
     let policy = CapabilityPolicy::load(&root.join("runtime-policy.toml")).unwrap();
     let mut guard = McpGuard::new(runtime, policy);
 
-    let status = guarded_git_call(&mut guard, "git_status", json!({"path":"LocalBridge"}));
+    let status = guarded_git_call(&mut guard, "git_status", json!({"path":"WeBridge"}));
     assert_eq!(status["structuredContent"]["is_repo"], true);
     assert_eq!(status["structuredContent"]["head"], head);
 
-    let log = guarded_git_call(&mut guard, "git_log", json!({"path":"LocalBridge"}));
+    let log = guarded_git_call(&mut guard, "git_log", json!({"path":"WeBridge"}));
     assert_eq!(log["structuredContent"]["is_repo"], true);
     assert!(
         log["structuredContent"]["commits"]
@@ -487,7 +487,7 @@ fn dedicated_git_tools_share_nested_repository_resolution_behind_policy() {
             .any(|commit| commit["hash"] == head)
     );
 
-    let show = guarded_git_call(&mut guard, "git_show", json!({"path":"LocalBridge"}));
+    let show = guarded_git_call(&mut guard, "git_show", json!({"path":"WeBridge"}));
     assert_eq!(show["structuredContent"]["is_repo"], true);
     assert!(
         show["structuredContent"]["content"]
@@ -496,7 +496,7 @@ fn dedicated_git_tools_share_nested_repository_resolution_behind_policy() {
             .contains("nested initial")
     );
 
-    let diff = guarded_git_call(&mut guard, "git_diff", json!({"path":"LocalBridge"}));
+    let diff = guarded_git_call(&mut guard, "git_diff", json!({"path":"WeBridge"}));
     assert!(
         diff["structuredContent"]["diff"]
             .as_str()
@@ -512,7 +512,7 @@ fn dedicated_git_tools_share_nested_repository_resolution_behind_policy() {
     let blame = guarded_git_call(
         &mut guard,
         "git_blame",
-        json!({"path":"LocalBridge/package.json"}),
+        json!({"path":"WeBridge/package.json"}),
     );
     assert_eq!(blame["structuredContent"]["is_repo"], true);
     assert!(
@@ -522,7 +522,7 @@ fn dedicated_git_tools_share_nested_repository_resolution_behind_policy() {
             .is_empty()
     );
 
-    for path in ["LocalBridge\\src", "LocalBridge\\package.json"] {
+    for path in ["WeBridge\\src", "WeBridge\\package.json"] {
         let nested = guarded_git_call(&mut guard, "git_status", json!({"path":path}));
         assert_eq!(nested["structuredContent"]["is_repo"], true, "path={path}");
         assert_eq!(nested["structuredContent"]["head"], head, "path={path}");
@@ -541,7 +541,7 @@ fn dedicated_git_tools_share_nested_repository_resolution_behind_policy() {
     let deleted = guarded_git_call(
         &mut guard,
         "git_diff",
-        json!({"path":"LocalBridge","paths":["LocalBridge/deleted.txt"]}),
+        json!({"path":"WeBridge","paths":["WeBridge/deleted.txt"]}),
     );
     assert!(
         deleted["structuredContent"]["diff"]

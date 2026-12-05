@@ -16,7 +16,7 @@ use super::{
 use crate::execution::policy::CapabilityPolicy;
 use crate::state::PermissionMode;
 
-const TEST_BEARER: &str = "LOCALBRIDGE_TEST_RUNTIME_BEARER_DO_NOT_LEAK";
+const TEST_BEARER: &str = "GEMINIBRIDGE_TEST_RUNTIME_BEARER_DO_NOT_LEAK";
 
 pub(crate) struct ClientResponse {
     pub(crate) status: u16,
@@ -59,7 +59,7 @@ pub(crate) fn temp_workspace() -> PathBuf {
         .expect("clock after epoch")
         .as_nanos();
     let path = std::env::temp_dir().join(format!(
-        "localbridge-mcp-test-{}-{nonce}",
+        "geminibridge-mcp-test-{}-{nonce}",
         std::process::id()
     ));
     fs::create_dir_all(&path).unwrap();
@@ -391,7 +391,7 @@ pub(crate) fn initialize(port: u16, id: u64) -> ClientResponse {
             "params":{
                 "protocolVersion":CURRENT_PROTOCOL_VERSION,
                 "capabilities":{},
-                "clientInfo":{"name":"localbridge-test-client","version":"1"}
+                "clientInfo":{"name":"geminibridge-test-client","version":"1"}
             }
         }),
     )

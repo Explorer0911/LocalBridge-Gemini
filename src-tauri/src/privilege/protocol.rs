@@ -15,7 +15,7 @@ pub const MAX_ELEVATED_REQUEST_ID_BYTES: usize = 128;
 pub const MAX_PRIVILEGED_FILE_BYTES: usize = 24 * 1024;
 pub const MAX_ADMINISTRATOR_FILESYSTEM_CONTENT_BYTES: usize = 1024 * 1024;
 pub const MAX_ADMINISTRATOR_FILESYSTEM_EDIT_BYTES: usize = 4 * 1024 * 1024;
-const BROKER_PIPE_PREFIX: &str = r"\\.\pipe\LocalBridge-Privileged-";
+const BROKER_PIPE_PREFIX: &str = r"\\.\pipe\GeminiBridge-Privileged-";
 
 fn is_windows_verbatim_path(value: &str) -> bool {
     value.starts_with(r"\\?\")

@@ -560,7 +560,7 @@ mod tests {
             .unwrap()
             .as_nanos();
         let root = std::env::temp_dir().join(format!(
-            "localbridge-privileged-filesystem-{}-{nonce}",
+            "geminibridge-privileged-filesystem-{}-{nonce}",
             std::process::id()
         ));
         fs::create_dir_all(&root).unwrap();
@@ -619,9 +619,9 @@ mod tests {
     }
 
     #[test]
-    fn administrator_filesystem_rejects_junction_alias_to_localbridge_control_plane() {
+    fn administrator_filesystem_rejects_junction_alias_to_geminibridge_control_plane() {
         let root = temp_root();
-        let protected = root.join("LocalBridge");
+        let protected = root.join("GeminiBridge");
         let alias = root.join("innocent-admin-data");
         fs::create_dir(&protected).unwrap();
         let policy = protected.join("runtime-policy.toml");

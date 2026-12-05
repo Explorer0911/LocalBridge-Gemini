@@ -303,7 +303,7 @@ impl McpSession {
             json!({
                 "protocolVersion": PROTOCOL_VERSION,
                 "capabilities": {},
-                "clientInfo": {"name": "localbridge", "version": "0.1.0"}
+                "clientInfo": {"name": "geminibridge", "version": "0.1.0"}
             }),
         )?;
         if result.get("protocolVersion").and_then(Value::as_str) != Some(PROTOCOL_VERSION)
@@ -334,7 +334,7 @@ impl McpSession {
             json!({
                 "protocolVersion": PROTOCOL_VERSION,
                 "capabilities": {},
-                "clientInfo": {"name": "localbridge", "version": "0.1.0"}
+                "clientInfo": {"name": "geminibridge", "version": "0.1.0"}
             }),
             Value::from(id),
             transport_timeout,
@@ -586,7 +586,7 @@ pub(crate) fn unauthenticated_initialize_status(port: u16) -> Result<u16, Coding
         "params":{
             "protocolVersion":PROTOCOL_VERSION,
             "capabilities":{},
-            "clientInfo":{"name":"localbridge-auth-probe","version":"1"}
+            "clientInfo":{"name":"geminibridge-auth-probe","version":"1"}
         },
         "id":1
     });

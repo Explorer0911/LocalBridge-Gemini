@@ -29,7 +29,7 @@ impl CodingToolsPermissionMode {
     const fn as_upstream_arg(self) -> &'static str {
         match self {
             Self::Safe => "safe",
-            // The trusted variant is never a public listener. LocalBridge's
+            // The trusted variant is never a public listener. GeminiBridge's
             // authenticated Rust Guard is the sole policy owner, so the inner
             // runtime must not apply a second command-string/filesystem policy.
             Self::Trusted => "dangerous",
@@ -569,7 +569,7 @@ mod tests {
             .unwrap()
             .as_nanos();
         let container = std::env::temp_dir().join(format!(
-            "localbridge-runtime-workspace-id-{}-{nonce}",
+            "geminibridge-runtime-workspace-id-{}-{nonce}",
             std::process::id()
         ));
         let workspace = container.join("workspace");

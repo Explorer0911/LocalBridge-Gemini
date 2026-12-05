@@ -195,7 +195,7 @@ pub fn run_broker_process(args: BrokerProcessArgs) -> Result<(), BrokerRunError>
                     let worker_cancel = cancel.clone();
                     let (tx, rx) = mpsc::channel();
                     thread::Builder::new()
-                        .name("localbridge-elevated-exec".into())
+                        .name("geminibridge-elevated-exec".into())
                         .spawn(move || {
                             let _ = tx.send(run_elevated_exec(spec, worker_cancel));
                         })
@@ -289,7 +289,7 @@ pub fn run_broker_process(args: BrokerProcessArgs) -> Result<(), BrokerRunError>
                     let worker_cancel = cancel.clone();
                     let (tx, rx) = mpsc::channel();
                     thread::Builder::new()
-                        .name("localbridge-administrator-filesystem".into())
+                        .name("geminibridge-administrator-filesystem".into())
                         .spawn(move || {
                             let _ = tx.send(super::run_administrator_filesystem_with_cancellation(
                                 spec,
@@ -566,18 +566,18 @@ mod tests {
     fn broker_cli_contains_only_pipe_and_generation_and_never_session_nonce() {
         let parsed = parse_broker_args([
             "--pipe",
-            r"\\.\pipe\LocalBridge-Privileged-0123456789abcdef0123456789abcdef",
+            r"\\.\pipe\GeminiBridge-Privileged-0123456789abcdef0123456789abcdef",
             "--generation",
             "7",
         ])
         .unwrap();
         assert_eq!(parsed.generation, 7);
-        assert!(parsed.pipe_name.contains("LocalBridge-Privileged"));
+        assert!(parsed.pipe_name.contains("GeminiBridge-Privileged"));
         assert!(parse_broker_args(["--pipe", "bad", "--generation", "1"]).is_err());
         assert!(
             parse_broker_args([
                 "--pipe",
-                r"\\.\pipe\LocalBridge-Privileged-a",
+                r"\\.\pipe\GeminiBridge-Privileged-a",
                 "--generation",
                 "1"
             ])
@@ -586,7 +586,7 @@ mod tests {
         assert!(
             parse_broker_args([
                 "--pipe",
-                r"\\.\pipe\LocalBridge-Privileged-0123456789abcdef0123456789abcdef",
+                r"\\.\pipe\GeminiBridge-Privileged-0123456789abcdef0123456789abcdef",
                 "--generation",
                 "1",
                 "--extra",

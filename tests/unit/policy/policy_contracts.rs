@@ -1,6 +1,6 @@
-use localbridge_lib::execution::{CapabilityPolicy, DenyReason};
-use localbridge_lib::mcp::ToolCallRequest;
-use localbridge_lib::state::{Capability, PermissionMode};
+use webridge_lib::execution::{CapabilityPolicy, DenyReason};
+use webridge_lib::mcp::ToolCallRequest;
+use webridge_lib::state::{Capability, PermissionMode};
 use serde_json::json;
 
 fn policy() -> CapabilityPolicy {
@@ -91,7 +91,7 @@ fn pinned_mode_matrix_matches_lb000_review() {
 }
 
 #[test]
-fn localbridge_control_plane_and_indirect_workflow_exec_are_denied() {
+fn webridge_control_plane_and_indirect_workflow_exec_are_denied() {
     let policy = policy();
     for name in [
         "workspace_select",
@@ -101,7 +101,7 @@ fn localbridge_control_plane_and_indirect_workflow_exec_are_denied() {
         "credential_reset",
         "tunnel_config_write",
         "mcp_config_write",
-        "localbridge.workspace.select",
+        "webridge.workspace.select",
     ] {
         let decision = policy.decide(PermissionMode::Full, name, &[]);
         assert!(
@@ -263,7 +263,7 @@ fn unknown_public_actions_and_public_policy_widening_fail_closed() {
 #[test]
 fn elevated_exec_review_consumes_real_program_args_and_workdir() {
     let policy = policy();
-    let program = localbridge_lib::execution::reviewed_elevated_program()
+    let program = webridge_lib::execution::reviewed_elevated_program()
         .expect("Windows reviewed elevated diagnostic must exist");
     let allowed = ToolCallRequest::new(
         "elevated_exec",
@@ -289,7 +289,7 @@ fn elevated_exec_review_consumes_real_program_args_and_workdir() {
     for arguments in [
         json!({"program":"C:/Windows/System32/cmd.exe","args":["/c","whoami"],"workdir":null,"timeout_ms":1000,"max_output_bytes":4096}),
         json!({"program":"C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe","args":["-Command","whoami"],"workdir":null,"timeout_ms":1000,"max_output_bytes":4096}),
-        json!({"program":"C:/Windows/System32/reg.exe","args":["add","HKLM\\Software\\LocalBridge"],"workdir":null,"timeout_ms":1000,"max_output_bytes":4096}),
+        json!({"program":"C:/Windows/System32/reg.exe","args":["add","HKLM\\Software\\WeBridge"],"workdir":null,"timeout_ms":1000,"max_output_bytes":4096}),
         json!({"program":program.to_string_lossy(),"args":["/user"],"workdir":"C:/Windows/Temp","timeout_ms":1000,"max_output_bytes":4096}),
         json!({"program":program.to_string_lossy(),"args":["/user","extra"],"workdir":null,"timeout_ms":1000,"max_output_bytes":4096}),
     ] {
