@@ -61,7 +61,7 @@ it("renders the three context scopes, both output forms and the workspace summar
 describe("GeminiWeb component", () => {
   it("keeps setup on the Web page in the settings and project dialogs", () => {
     const html = renderToStaticMarkup(<GeminiWeb />);
-    expect(html).toContain("Web 桥接");
+    expect(html).toContain("Gemini Web");
     expect(html).toContain("AI Studio");
     expect(html).toContain("启动 Web 桥接");
     expect(html).not.toContain("打包范围");
@@ -231,7 +231,7 @@ describe("GeminiWeb component", () => {
     expect(dualStudio).toContain("studio_command");
     expect(dualStudio).toContain("studio-preset");
     expect(dualStudio).toContain("撤销");
-    expect(dualStudio).toContain('Web 桥接</span><span class="wb-page-badge" aria-label="2 项待审批">2');
+    expect(dualStudio).toContain('Gemini Web</span><span class="wb-page-badge" aria-label="2 项待审批">2');
     expect(dualStudio.indexOf("AI Studio 本机直连已就绪")).toBeLessThan(dualStudio.indexOf("实时流水"));
     for (const webText of ["D:\\work\\demo", "ABC-234", "notes.txt", "README.md", "read_files", "web-preset", "停止 Web 桥接"]) {
       expect(dualStudio).not.toContain(webText);

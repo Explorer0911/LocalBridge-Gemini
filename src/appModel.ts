@@ -1,4 +1,4 @@
-export const APP_NAME = "GeminiWebBridge";
+export const APP_NAME = "GeminiBridge";
 
 export function bootstrapMessage(): string {
   return "本地运行环境已建立";

@@ -18,7 +18,7 @@ pub mod tunnel;
 pub mod workspace;
 mod web_bridge;
 
-pub const PRODUCT_NAME: &str = "GeminiWebBridge";
+pub const PRODUCT_NAME: &str = "GeminiBridge";
 
 macro_rules! localbridge_invoke_handler {
     ($($extra:path),* $(,)?) => {

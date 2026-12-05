@@ -469,7 +469,8 @@ pub struct DesktopLifecycle {
     watchdog_thread: Mutex<Option<JoinHandle<()>>>,
 }
 
-const RUNTIME_WATCHDOG_INTERVAL: Duration = Duration::from_millis(500);
+pub(crate) const IDLE_WATCHDOG_INTERVAL: Duration = Duration::from_secs(2);
+pub(crate) const ACTIVE_WATCHDOG_INTERVAL: Duration = Duration::from_millis(500);
 
 fn next_projection_display_wait(activity_active: bool, last_tool_age_ms: Option<u64>) -> Duration {
     if activity_active {
@@ -747,7 +748,17 @@ impl DesktopLifecycle {
             .name("localbridge-runtime-watchdog".into())
             .spawn(move || {
                 loop {
-                    match shutdown_rx.recv_timeout(RUNTIME_WATCHDOG_INTERVAL) {
+                    let has_active_runtime = monitor_runtime
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .active
+                        .is_some();
+                    let wait_interval = if has_active_runtime {
+                        ACTIVE_WATCHDOG_INTERVAL
+                    } else {
+                        IDLE_WATCHDOG_INTERVAL
+                    };
+                    match shutdown_rx.recv_timeout(wait_interval) {
                         Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
                         Err(mpsc::RecvTimeoutError::Timeout) => {}
                     }

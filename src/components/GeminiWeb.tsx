@@ -182,13 +182,34 @@ export function GeminiWeb({
         else fn();
       })
       .catch(() => undefined);
-    const timer = window.setInterval(() => void poll(), 1500);
+    const getPollIntervalMs = () => {
+      if (document.hidden) return 8000;
+      return Boolean(status?.mcpUrl || status?.localRunning) ? 2000 : 5000;
+    };
+    let currentMs = getPollIntervalMs();
+    const onVisibilityChange = () => {
+      if (!document.hidden && live) {
+        void poll();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    let timer = window.setInterval(() => void poll(), getPollIntervalMs());
+    const syncTimer = window.setInterval(() => {
+      const nextMs = getPollIntervalMs();
+      if (nextMs !== currentMs) {
+        currentMs = nextMs;
+        window.clearInterval(timer);
+        timer = window.setInterval(() => void poll(), currentMs);
+      }
+    }, 3000);
     return () => {
       live = false;
       window.clearInterval(timer);
+      window.clearInterval(syncTimer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       if (unlisten) unlisten();
     };
-  }, [refresh]);
+  }, [refresh, status?.mcpUrl, status?.localRunning]);
 
   const channel: BridgeChannel = page === "web" ? "web" : "local";
   const webPendingCount = (status?.pendingOAuth?.length ?? 0) + (status?.pending?.length ?? 0);
@@ -865,7 +886,7 @@ export function GeminiWeb({
               className={`wb-page-dot ${webRunning ? webDotClass : ""}`}
               aria-hidden="true"
             />
-            <span>Web 桥接</span>
+            <span>Gemini Web</span>
             {page === "aistudio" && webPendingCount > 0 && (
               <span className="wb-page-badge" aria-label={`${webPendingCount} 项待审批`}>{webPendingCount}</span>
             )}

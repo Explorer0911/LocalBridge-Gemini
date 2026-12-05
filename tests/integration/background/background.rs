@@ -530,7 +530,7 @@ fn stale_built_runtime_is_cleaned_and_cannot_replace_newer_generation_owner_or_s
         + 1;
     backend.publish_starting_if_current(new_generation, PathBuf::from(r"C:\new"));
 
-    thread::sleep(RUNTIME_WATCHDOG_INTERVAL + Duration::from_millis(100));
+    thread::sleep(crate::app::background::ACTIVE_WATCHDOG_INTERVAL + Duration::from_millis(100));
     let after_watchdog = backend
         .runtime
         .lock()

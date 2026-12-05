@@ -55,7 +55,7 @@ export function AdminModeWarning({ onCancel, onConfirm }: { onCancel: () => void
         setRemainingSeconds(adminWarningRemainingSeconds(notBeforeUnixMs.current, Date.now()));
       }
     };
-    const timer = window.setInterval(update, 100);
+    const timer = window.setInterval(update, 500);
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") void cancel();
     };

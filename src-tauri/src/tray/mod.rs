@@ -60,9 +60,8 @@ pub fn ensure_main_window<R: Runtime>(
             .visible(false)
             .inner_size(780.0, 620.0)
             .min_inner_size(780.0, 620.0)
-            .max_inner_size(780.0, 620.0)
-            .resizable(false)
-            .maximizable(false)
+            .resizable(true)
+            .maximizable(true)
             .decorations(false)
             .build()?;
     sync_main_webview_to_client(app, window.inner_size()?)?;

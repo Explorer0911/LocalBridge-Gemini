@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "GeminiWebBridge",
+  "productName": "GeminiBridge",
   "version": "0.1.5",
-  "identifier": "com.geminiwebbridge.desktop",
+  "identifier": "com.geminibridge.desktop",
   "build": {
     "beforeDevCommand": "node scripts/build-tsnet-funnel.mjs --dev && npm run dev",
     "beforeBuildCommand": "node scripts/prepare-lb018-resources.mjs && npm run build",
